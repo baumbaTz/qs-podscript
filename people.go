@@ -50,6 +50,8 @@ type VoiceSample struct {
 	CreatedAt    int64
 	EpisodeID    int64 // filled for display
 	EpisodeTitle string
+	FeedID       int64  // filled for display - which podcast, for edit rights
+	AudioFile    string // filled for display - "" if the version has none saved
 }
 
 const (
@@ -335,7 +337,7 @@ func (s *Store) DeleteVoiceSamplesIn(versionID, a, b int64) (int64, error) {
 // VoiceSamples returns samples of one person (personID > 0) or all people.
 func (s *Store) VoiceSamples(personID int64) ([]VoiceSample, error) {
 	q := `SELECT v.id, v.person_id, v.version_id, v.correction_id, v.start_ms, v.end_ms, v.seconds, v.source, v.vec, v.created_at,
-		COALESCE(e.id,0), COALESCE(e.title,'')
+		COALESCE(e.id,0), COALESCE(e.title,''), COALESCE(e.feed_id,0), COALESCE(ver.audio_file,'')
 		FROM voice_samples v
 		LEFT JOIN versions ver ON ver.id=v.version_id
 		LEFT JOIN episodes e ON e.id=ver.episode_id
@@ -356,13 +358,42 @@ func (s *Store) VoiceSamples(personID int64) ([]VoiceSample, error) {
 		var v VoiceSample
 		var b []byte
 		if err := rows.Scan(&v.ID, &v.PersonID, &v.VersionID, &v.CorrectionID, &v.StartMs, &v.EndMs, &v.Seconds,
-			&v.Source, &b, &v.CreatedAt, &v.EpisodeID, &v.EpisodeTitle); err != nil {
+			&v.Source, &b, &v.CreatedAt, &v.EpisodeID, &v.EpisodeTitle, &v.FeedID, &v.AudioFile); err != nil {
 			return nil, err
 		}
 		v.Vec = blobToFloats(b)
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// sampleSnippet: the words of a voice sample's passage, exactly as the
+// episode page would show them (spelling fixes and corrections applied),
+// so what a person reviews here matches what's really in the transcript.
+// Empty, no error, if the version's results are gone (e.g. transcribed
+// again since - a new version has unrelated segments/tokens).
+func (s *Store) sampleSnippet(v VoiceSample) ([]Word, error) {
+	segs, toks, turns, err := s.LoadResults(v.VersionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(segs) == 0 {
+		return nil, nil
+	}
+	corr, _ := s.Corrections(v.VersionID)
+	us := applySpelling(buildUtterances(segs, toks, turns, corr), spellingFor(s, v.FeedID))
+	var words []Word
+	for _, u := range us {
+		if u.EndMs <= v.StartMs || u.StartMs >= v.EndMs {
+			continue // this utterance doesn't overlap the sample's time range at all
+		}
+		for _, w := range u.Words {
+			if w.StartMs >= v.StartMs && w.EndMs <= v.EndMs {
+				words = append(words, w)
+			}
+		}
+	}
+	return words, nil
 }
 
 // AddCorrectionID is AddCorrection returning the new id.

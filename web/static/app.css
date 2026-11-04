@@ -761,6 +761,21 @@ body:has(.queue tr.dragging) { cursor: grabbing; user-select: none; }
 .hit-text { margin: .35rem 0 0; font-family: var(--read); font-size: 1.05rem; line-height: 1.55; }
 .hit-time { font: .8rem var(--ui); color: var(--ink-soft); margin-right: .4rem; }
 .hit-who { font: 650 .82rem var(--ui); color: var(--c, var(--ink-soft)); margin-right: .4rem; }
+
+/* a person's page: each voice sample as its own small card, with the real
+   passage (not just the episode name), a play button and, for an editor of
+   that podcast, a way to fix the text right there */
+.sample-list { list-style: none; margin: 0; padding: 0; }
+.sample-card { padding: .85rem 0; border-bottom: 1px solid var(--rule); }
+.sample-card:last-child { border-bottom: 0; }
+.sample-text { margin: .35rem 0 0; font-family: var(--read); font-size: 1.05rem; line-height: 1.55; }
+.sample-text .lc { text-decoration: underline dotted var(--ink-soft); text-underline-offset: 3px; color: var(--ink-soft); }
+.sample-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0 0; }
+.sample-actions form { margin: 0; }
+.sample-fix { margin-top: .5rem; }
+.sample-fix summary { cursor: pointer; color: var(--ink-soft); font-size: .9rem; }
+.sample-fix .form { margin-top: .5rem; max-width: 32rem; }
+.sample-fix textarea { width: 100%; }
 .hits mark, .u .hit { background: color-mix(in srgb, var(--meter) 40%, transparent); color: inherit; border-radius: 2px; padding: 0 .1em; }
 .pager { display: flex; gap: .5rem; margin: 1rem 0; }
 @media (max-width: 760px) {

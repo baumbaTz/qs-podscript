@@ -1676,6 +1676,20 @@ func (s *Server) handleCorrectionAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	to := fmt.Sprintf("/episodes/%d?v=%d", v.EpisodeID, v.ID)
+	// a form elsewhere (e.g. a voice sample on a person's page) can send its
+	// own "return" so the person lands back there, not on the episode page
+	customTo := false
+	if ret := r.FormValue("return"); ret != "" && strings.HasPrefix(ret, "/") && !strings.HasPrefix(ret, "//") {
+		to, customTo = ret, true
+	}
+	// dest: the episode page at this spot, unless a custom return was given -
+	// then that return is used as-is, since it may carry its own meaning
+	dest := func(anchorMs int64) string {
+		if customTo || anchorMs <= 0 {
+			return to
+		}
+		return fmt.Sprintf("%s#at%d", to, anchorMs)
+	}
 	fail := func(msg string) { back(w, r, to, "", msg) }
 
 	if r.FormValue("kind") == "mark" {
@@ -1700,7 +1714,7 @@ func (s *Server) handleCorrectionAdd(w http.ResponseWriter, r *http.Request) {
 				logf("Episode %d v%d: removed %d voice samples inside a movie clip", v.EpisodeID, v.ID, n)
 			}
 		}
-		http.Redirect(w, r, fmt.Sprintf("%s#at%d", to, c.StartMs), http.StatusSeeOther)
+		http.Redirect(w, r, dest(c.StartMs), http.StatusSeeOther)
 		return
 	}
 
@@ -1716,7 +1730,7 @@ func (s *Server) handleCorrectionAdd(w http.ResponseWriter, r *http.Request) {
 			fail(err.Error())
 			return
 		}
-		http.Redirect(w, r, fmt.Sprintf("%s#at%d", to, c.StartMs), http.StatusSeeOther)
+		http.Redirect(w, r, dest(c.StartMs), http.StatusSeeOther)
 		return
 	}
 
@@ -1820,11 +1834,7 @@ func (s *Server) handleCorrectionAdd(w http.ResponseWriter, r *http.Request) {
 			logf("warning: could not save voice sample: %v", serr)
 		}
 	}
-	dest := to
-	if anchor > 0 {
-		dest += fmt.Sprintf("#at%d", anchor)
-	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	http.Redirect(w, r, dest(anchor), http.StatusSeeOther)
 }
 
 // relabelLines gives every line that currently shows label from (Unknown or
@@ -1950,8 +1960,33 @@ func (s *Server) handlePerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	samples, _ := s.st.VoiceSamples(id)
+	type sampleDetail struct {
+		VoiceSample
+		Words    []Word
+		Text     string
+		AudioURL string
+		CanEdit  bool
+	}
+	details := make([]sampleDetail, len(samples))
+	for i, sm := range samples {
+		d := sampleDetail{VoiceSample: sm, CanEdit: s.canEdit(r, sm.FeedID)}
+		if sm.EpisodeID > 0 {
+			if words, err := s.st.sampleSnippet(sm); err == nil {
+				d.Words = words
+			}
+			if sm.AudioFile != "" {
+				d.AudioURL = "/audio/" + sm.AudioFile
+			}
+		}
+		texts := make([]string, len(d.Words))
+		for j, wd := range d.Words {
+			texts[j] = wd.Text
+		}
+		d.Text = strings.Join(texts, " ")
+		details[i] = d
+	}
 	passages, episodes := s.st.PersonUsage(id)
-	s.render(w, r, "person", p.Name, "people", map[string]any{"Person": p, "Samples": samples,
+	s.render(w, r, "person", p.Name, "people", map[string]any{"Person": p, "Samples": details,
 		"Passages": passages, "Episodes": episodes})
 }
 

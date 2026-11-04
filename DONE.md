@@ -1,5 +1,44 @@
 # DONE
 
+## 2026-10-18 – v0.42.0 – a person's voice samples: the real passage, playable and fixable right there
+- The People page for one person used to list each voice sample as just the episode
+  title, a timestamp and a length. It now shows the actual passage (the real words,
+  built the same way the episode page does – spelling fixes and corrections already
+  applied, so what you see matches the real transcript), a Play button that plays it
+  right there without leaving the page, and, if you may edit that podcast, “Fix the
+  text” to correct a misheard word on the spot.
+- Play: one shared, hidden `<audio>` element on the page; clicking a sample's Play
+  button points it at that sample's episode (switching the source only when it's a
+  different episode than the one already loaded) and seeks to the sample's start.
+  New, separate script block in app.js – doesn't touch the existing episode-editor
+  code at all.
+- Fix the text: reuses the exact same `/versions/{id}/corrections` endpoint the
+  episode page's own text-correction form already posts to – no new backend route.
+  That handler always redirected to the episode page afterward, which would have
+  bounced someone fixing a sample away from the person page; it now accepts an
+  optional `return` field (checked to be a safe same-site relative path, so this
+  can't become an open redirect) and goes there instead. Omitted, as the episode
+  page's own form always omits it, behaviour is exactly what it was before.
+- New: Store.sampleSnippet(sample) – the words of a version that fall inside a
+  voice sample's [start,end], via the same buildUtterances/applySpelling pipeline
+  the episode page and the public API's transcript endpoint use. VoiceSample now
+  also carries FeedID and AudioFile (joined in), used for the edit-rights check and
+  the audio source.
+- Manual: the People section now describes the passage, Play and Fix the text.
+- Tests (people_samples_test.go): sampleSnippet picks exactly the right words and
+  reflects a text correction; the person page shows the passage, Play button and
+  fix form to an editor of that podcast, shows the passage but not the fix form to
+  an editor without rights to it (view access stays, edit access doesn't), and
+  shows Remove only to an admin; submitting the fix form actually saves the
+  correction and redirects back to the person page; and – the regression check
+  that mattered most, since this touches the shared correction handler – a plain
+  submission with no `return` field still redirects to the episode page exactly as
+  before, plus a check that an unsafe `return` (an absolute or protocol-relative
+  URL) is never followed. The new Play-button JavaScript was run for real in
+  jsdom: source switching, waiting for loadedmetadata before playing, playing
+  immediately on a repeat click once already loaded, and that it loads alongside
+  the existing episode-editor script with no interference.
+
 ## 2026-10-13 – v0.41.1 – help page: a clearer call to help, moved up, with a GitHub link
 - The public /help page (visitors not logged in to a server) now leads with a
   "Want to help?" box right under the intro – what helping actually means

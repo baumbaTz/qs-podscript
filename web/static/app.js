@@ -794,3 +794,30 @@
     audio.addEventListener("loadedmetadata", () => { audio.currentTime = Number(m[1]) / 1000; }, { once: true });
   }
 })();
+
+// person page: a "Play" button on each voice sample plays that passage,
+// right there, from one shared <audio> element (switching its source when
+// a button is for a different episode than the one already loaded)
+(function () {
+  const audio = document.getElementById("sample-audio");
+  if (!audio) return;
+  // tracked ourselves rather than read from audio.currentSrc/audio.src: a
+  // browser only updates those once its own resource-selection step runs,
+  // not necessarily the instant .src is set, so comparing against a plain
+  // variable we control is simpler and doesn't depend on that timing
+  let loadedSrc = null;
+  document.querySelectorAll(".sample-play").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const src = btn.dataset.audio;
+      const start = Number(btn.dataset.start) / 1000;
+      const go = () => { audio.currentTime = start; audio.play(); };
+      if (loadedSrc === src) {
+        go();
+      } else {
+        loadedSrc = src;
+        audio.src = src;
+        audio.addEventListener("loadedmetadata", go, { once: true });
+      }
+    });
+  });
+})();
