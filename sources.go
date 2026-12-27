@@ -159,6 +159,8 @@ func titleKey(t string) string {
 // only from the item with the same guid.
 // Status and versions of known episodes are never touched. Returns new ones.
 func (s *Store) UpsertEpisodes(feedID, sourceID int64, items []FeedItem) (int, error) {
+	upsertMu.Lock()
+	defer upsertMu.Unlock()
 	type known struct {
 		id, source int64
 		day        int64

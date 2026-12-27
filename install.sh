@@ -162,13 +162,56 @@ else die "No supported package manager found (apt, dnf, pacman, zypper)."; fi
 ok "Package manager: $PM"
 
 APT_UPDATED=0
+PACMAN_SYNCED=0
+APT_LOCK_WAIT=(-o DPkg::Lock::Timeout=600)   # apt waits up to 10 min if another update runs
+
+# pacman refuses to run while another updater holds this lock file.
+PACMAN_LOCK=/var/lib/pacman/db.lck
+# Whoever updates (pacman, yay, a graphical updater ...) keeps the file open, so
+# look for that and not for a program name.
+pacman_lock_used() {
+  [ -n "$($SUDO find /proc/[0-9]*/fd -maxdepth 1 -lname "$PACMAN_LOCK" 2>/dev/null)" ]
+}
+# Wait for the other update. A lock nobody has open is left over from a crash:
+# we don't delete it ourselves, the user has to.
+pacman_wait_lock() {
+  local waited=0
+  [ -e "$PACMAN_LOCK" ] || return 0
+  if ! pacman_lock_used; then
+    sleep 3   # it may just have finished
+    [ -e "$PACMAN_LOCK" ] || return 0
+    pacman_lock_used || die "pacman is locked ($PACMAN_LOCK) but no update is running. If you are sure nothing is updating, remove it with: sudo rm $PACMAN_LOCK - then run this script again."
+  fi
+  info "Another package update is running - waiting for it to finish (up to 10 minutes)..."
+  while [ -e "$PACMAN_LOCK" ]; do
+    [ "$waited" -ge 600 ] && die "Another package update is still running after 10 minutes. Let it finish, then run this script again."
+    sleep 5; waited=$((waited + 5))
+  done
+  ok "Other update finished"
+}
+
 pkg_install() { # pkg_install pkg... -> 0 if all installed
   case "$PM" in
     apt)
-      if [ "$APT_UPDATED" = 0 ]; then run $SUDO apt-get update || true; APT_UPDATED=1; fi
-      run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@" ;;
+      if [ "$APT_UPDATED" = 0 ]; then run $SUDO apt-get "${APT_LOCK_WAIT[@]}" update || true; APT_UPDATED=1; fi
+      run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get "${APT_LOCK_WAIT[@]}" install -y --no-install-recommends "$@" ;;
     dnf)    run $SUDO dnf install -y "$@" ;;
-    pacman) run $SUDO pacman -S --needed --noconfirm "$@" ;;
+    pacman)
+      # only touch pacman if something is really missing
+      local missing
+      missing="$(pacman -T "$@" 2>/dev/null || true)"
+      [ -z "$missing" ] && return 0
+      pacman_wait_lock
+      # Arch doesn't support installing with an old package list (partial
+      # upgrade), so bring the system up to date once before the first install
+      if [ "$PACMAN_SYNCED" = 0 ]; then
+        info "Updating the system first (Arch/CachyOS need this before installing anything)"
+        run $SUDO pacman -Syu --noconfirm || return 1
+        PACMAN_SYNCED=1
+        pacman_wait_lock
+      fi
+      # shellcheck disable=SC2086 # $missing is a word list on purpose
+      run $SUDO pacman -S --needed --noconfirm $missing ;;
     zypper) run $SUDO zypper --non-interactive install "$@" ;;
   esac
 }

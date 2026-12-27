@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,10 +42,42 @@ const (
 	reidentMinGainPct = 25            // ... and this share of what it was when the episode was last looked at
 	reidentQuiet      = 6 * time.Hour // no new voice sample for this long: the checking session is over
 	reidentTick       = 30 * time.Minute
-	reidentFirstWait  = 2 * time.Minute // after the server starts
 	reidentPause      = 3 * time.Second // between two episodes
 	reidentRetryFail  = 24 * time.Hour  // an episode that failed is tried again after this
 )
+
+var reidentFirstWait = 2 * time.Minute // after the server starts
+
+// what the job is doing, for the Setup page
+var reidentNow struct {
+	sync.Mutex
+	Title string    // the episode being looked at ("" = none)
+	Left  int       // still to do in this pass, including that one
+	Done  int       // renewed since the server started
+	Last  time.Time // when the last one was finished
+	Err   string    // why the last pass or episode didn't work
+}
+
+func reidentNote(f func()) {
+	reidentNow.Lock()
+	defer reidentNow.Unlock()
+	f()
+}
+
+// reidentTools: what the naming step needs on this server. A server that never
+// transcribed may not have the (small) voiceprint model yet: get it.
+func reidentTools(ctx context.Context) error {
+	if !fileExists(ffmpegPath()) {
+		return fmt.Errorf("ffmpeg is missing on this server (Setup installs it)")
+	}
+	if !fileExists(embeddingModelPath()) {
+		logf("Downloading voiceprint model")
+		if err := downloadFile(ctx, embeddingURL, embeddingModelPath(), "voiceprint model"); err != nil {
+			return fmt.Errorf("voiceprint model: %w", err)
+		}
+	}
+	return nil
+}
 
 // ----------------------------------------------------------------- stamps
 
@@ -258,12 +291,24 @@ func reidentifyPass(ctx context.Context, s *Server, failed map[int64]time.Time) 
 	if err != nil || len(todo) == 0 {
 		return
 	}
+	// without any voice data there is nothing to compare, so no tools are needed
+	if sec, _ := s.st.voiceSeconds(); len(sec) > 0 {
+		if err := reidentTools(ctx); err != nil {
+			logf("Can't renew the speaker names of older episodes: %v", err)
+			reidentNote(func() { reidentNow.Err = err.Error() })
+			return
+		}
+	}
 	logf("Looking again at the speaker names of older episodes: %d to do", len(todo))
+	reidentNote(func() { reidentNow.Err = "" })
+	defer reidentNote(func() { reidentNow.Title, reidentNow.Left = "", 0 })
 	done := 0
 	for i, t := range todo {
 		if ctx.Err() != nil || !autoReidentifyOn(s.st) || !reidentReady(s, started) {
 			break
 		}
+		reidentNote(func() { reidentNow.Title, reidentNow.Left = t.Title, len(todo)-i })
+		t0 := time.Now()
 		v, err := s.st.Version(t.VersionID)
 		if err == nil {
 			_, err = os.Stat(filepath.Join(P.Audio, v.AudioFile))
@@ -275,11 +320,13 @@ func reidentifyPass(ctx context.Context, s *Server, failed map[int64]time.Time) 
 			cancel()
 			if err == nil {
 				done++
-				logf("   %q: %s (%d left)", t.Title, res, len(todo)-i-1)
+				reidentNote(func() { reidentNow.Done++; reidentNow.Last = time.Now() })
+				logf("   %q: %s in %s (%d left)", t.Title, res, time.Since(t0).Round(time.Second), len(todo)-i-1)
 			}
 		}
 		if err != nil {
 			failed[t.VersionID] = time.Now()
+			reidentNote(func() { reidentNow.Err = fmt.Sprintf("%s: %v", t.Title, err) })
 			logf("   %q: speaker names not renewed: %v", t.Title, err)
 		}
 		select {
@@ -301,10 +348,20 @@ type reidentInfo struct {
 	GainPct  int
 	GainSec  int
 	Blocking string // why nothing happens right now ("" = nothing in the way)
+	Now      string // the episode it is busy with
+	Done     int    // renewed since the server started
+	Last     int64
+	Err      string
 }
 
 func (s *Server) reidentSummary() reidentInfo {
 	info := reidentInfo{On: autoReidentifyOn(s.st), QuietH: int(reidentQuiet / time.Hour), GainPct: reidentMinGainPct, GainSec: reidentMinGainSec}
+	reidentNote(func() {
+		info.Now, info.Done, info.Err = reidentNow.Title, reidentNow.Done, reidentNow.Err
+		if !reidentNow.Last.IsZero() {
+			info.Last = reidentNow.Last.Unix()
+		}
+	})
 	if list, err := s.st.staleIdent(nil); err == nil {
 		info.Waiting = len(list)
 	}

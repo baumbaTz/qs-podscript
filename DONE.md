@@ -1,5 +1,34 @@
 # DONE
 
+## 2026-12-28 – v0.43.0 – the server really looks again at older episodes; feeds are checked by themselves
+- Fixed: since 0.40.0 the job that renews the speaker names of older episodes
+  (reident.go) was started by the local app (cmdServe) and not by the server
+  (cmdServer), so no server ever did it. Setup showed "N episodes waiting" and nothing
+  happened. It is started by the server now, and no longer by the local app, which has no
+  switch for it ("Identify speakers" on an episode still works there).
+  The old tests only called the function; the new one starts the real server command.
+- Before a pass the server makes sure it has ffmpeg and the voiceprint model (25 MB,
+  downloaded if missing). A missing tool no longer puts every episode aside for 24 hours.
+- Setup → Older episodes also shows the episode it is working on, how many were renewed
+  since the server started, and the last problem. The log says how long each one took.
+- New (feedcheck.go): the server reads all podcasts' feeds every 3 hours; Setup → New
+  episodes: by hand only / 1 / 3 / 6 / 12 / 24 hours. New episodes get the status "new" = in
+  the queue for the helpers. A feed that is down is asked once per interval; a restart
+  doesn't read everything again. The check and the button can't add an episode twice.
+- install.sh (found 2026-12-17 on a new CachyOS PC: "Installing ffmpeg curl ... failed"
+  because another update was running):
+  - pacman: waits up to 10 minutes while another updater has the lock file open (any
+    program, not only pacman). A lock nobody uses is not deleted; the script stops and
+    shows the command. pacman only runs if something is missing (pacman -T), and does one
+    full pacman -Syu before the first install.
+  - apt: waits up to 10 minutes for the dpkg lock. dnf/zypper unchanged.
+  - Tested with a fake pacman, not yet on a real CachyOS or Debian machine.
+- Not changed: helpers' computers still don't start working by themselves.
+- Tests (serverjobs_test.go): real server command (renews an old episode, finds a new one
+  in a feed), timing of the feed check, missing tools, the Setup form and its rights.
+  Also run once by hand with the real voiceprint model: 10 minutes of audio took 31 s on 2
+  processor cores; a wrong automatic name was replaced, a hand-made one kept.
+
 ## 2026-10-18 – v0.42.0 – a person's voice samples: the real passage, playable and fixable right there
 - The People page for one person used to list each voice sample as just the episode
   title, a timestamp and a length. It now shows the actual passage (the real words,

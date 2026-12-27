@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const version = "0.42.0"
+const version = "0.43.0"
 
 const usageText = `QS-PodScript ` + version + ` - podcast transcription with speaker detection
 

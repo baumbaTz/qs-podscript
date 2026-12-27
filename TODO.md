@@ -3,6 +3,16 @@
 Cleaned up 2026-09-27: only what Batz decided to keep. Order = planned order.
 Updated 2026-10-04 (v0.35.0) - see HANDOFF.md for the overall state.
 
+## After v0.43.0
+- [ ] Batz: update the server, then look at Setup → Older episodes: it should name the
+      episode it is working on a few minutes after the start (or say that somebody
+      confirmed a voice in the last 6 hours).
+- [ ] Batz: Setup → New episodes: "Last read" should be recent.
+- [ ] Batz: run the new install.sh on the CachyOS PC (waits for other updates, runs
+      pacman -Syu) and on the Debian server (apt waits too).
+- [ ] To decide: an option for helpers' computers to take waiting server work by themselves
+      (now somebody has to press "Start transcribing").
+
 ## Next up (open points as of v0.31.2)
 - [ ] Batz: look at the episode page, quiz and voice page on a real phone
       once (0.31.2 checked them at 412 px in a test browser).

@@ -18,6 +18,7 @@
   <a href="#transcription">Transcription</a>
   <a href="#speakers">Speaker detection</a>
   {{if .ServerMode}}<a href="#server-work">Who transcribes</a>{{end}}
+  {{if .ServerMode}}<a href="#feed-check">New episodes</a>{{end}}
   {{if .ServerMode}}<a href="#reidentify">Older episodes</a>{{end}}
   <a href="#look">Look</a>
   <a href="#move">{{if .ServerMode}}Export and import{{else}}Moving to another computer{{end}}</a>
@@ -199,12 +200,26 @@
 </form>
 </section>
 
+<section class="setup-sec" id="feed-check">
+<h2 class="section-title">New episodes</h2>
+<p class="sub narrow">This server reads the feeds of all podcasts by itself. New episodes go straight into the queue and wait for the helpers' computers.</p>
+<form method="post" action="/settings/feed-check" class="form">
+  <label>Check the feeds
+    <select name="hours">{{range .Data.FeedCheck.Choices}}<option value="{{.}}" {{if eq . $.Data.FeedCheck.Hours}}selected{{end}}>{{if eq . 0}}only by hand{{else if eq . 1}}every hour{{else}}every {{.}} hours{{end}}</option>{{end}}</select></label>
+  <p class="sub">{{if .Data.FeedCheck.Last}}Last read: {{datetime .Data.FeedCheck.Last}}.{{else}}No feed was read yet.{{end}}{{with .Data.FeedCheck.Failing}} {{.}} feed{{if ne . 1}}s{{end}} could not be read last time – see the podcast's settings → Feeds.{{end}}</p>
+  <button type="submit">Save</button>
+</form>
+</section>
+
 <section class="setup-sec" id="reidentify">
 <h2 class="section-title">Older episodes</h2>
 <p class="sub narrow">The more voices people confirm, the better the computer recognises who is speaking. So this server looks again at the speaker names of finished episodes by itself, one at a time, in the background: it redoes only the naming step (from the saved audio, on this server's processor – no helper computer is needed and the speaker detection itself is not repeated). Names people set by hand are never touched. It starts when somebody's confirmed voice data has grown or shrunk by a quarter ({{.Data.Reident.GainPct}} %, at least {{.Data.Reident.GainSec}} seconds) since an episode was last looked at, and only after nobody confirmed a voice for {{.Data.Reident.QuietH}} hours, so a checking session is finished first.</p>
 <form method="post" action="/settings/reidentify" class="form">
   <label class="radio"><input type="checkbox" name="on" value="1" {{if .Data.Reident.On}}checked{{end}}> Look again at older episodes automatically</label>
   <p class="sub">{{if not .Data.Reident.On}}Switched off.{{else if eq .Data.Reident.Waiting 0}}Nothing is waiting: every finished episode was named with today's voice data.{{else}}{{.Data.Reident.Waiting}} episode{{if ne .Data.Reident.Waiting 1}}s{{end}} waiting for a new look.{{with .Data.Reident.Blocking}} {{.}}{{end}}{{end}}</p>
+  {{with .Data.Reident.Now}}<p class="sub">Right now: {{.}}</p>{{end}}
+  {{if .Data.Reident.Done}}<p class="sub">Renewed since the server started: {{.Data.Reident.Done}}, the last one {{datetime .Data.Reident.Last}}.</p>{{end}}
+  {{with .Data.Reident.Err}}<p class="sub">Last problem: {{.}}</p>{{end}}
   <button type="submit">Save</button>
 </form>
 </section>

@@ -82,7 +82,6 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	go runSearchIndexer(ctx, st)
 	go runArtwork(ctx, st)
-	go runReidentify(ctx, s)
 	return s.serve(ctx, ln)
 }
 
@@ -119,6 +118,8 @@ func cmdServer(ctx context.Context, args []string) error {
 	}
 	go runSearchIndexer(ctx, st)
 	go runArtwork(ctx, st)
+	go runReidentify(ctx, s) // older episodes: renew the speaker names (reident.go)
+	go runFeedCheck(ctx, st) // new episodes (feedcheck.go)
 	return s.serve(ctx, ln)
 }
 
@@ -416,6 +417,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /setup/gpu-speakers", s.guard(accessAdmin, s.handleGPUSpeakers))
 	mux.HandleFunc("POST /settings/speakers", s.guard(accessAdmin, s.handleSpeakerSettings))
 	mux.HandleFunc("POST /settings/server-work", s.guard(accessAdmin, s.handleServerWork))
+	mux.HandleFunc("POST /settings/feed-check", s.guard(accessAdmin, s.handleFeedCheckSettings))
 	mux.HandleFunc("POST /settings/reidentify", s.guard(accessAdmin, s.handleReidentifySettings))
 	mux.HandleFunc("POST /settings/transcription", s.guard(accessAdmin, s.handleTranscriptionSettings))
 	mux.HandleFunc("POST /settings/look", s.guard(accessAdmin, s.handleLook))
@@ -635,6 +637,7 @@ func (s *Server) handleSetupPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.serverMode {
 		data["Reident"] = s.reidentSummary()
+		data["FeedCheck"] = s.feedCheckSummary()
 	}
 	s.render(w, r, "setup", "Setup", "setup", data)
 }
