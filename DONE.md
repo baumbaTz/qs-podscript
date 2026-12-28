@@ -23,6 +23,9 @@
     full pacman -Syu before the first install.
   - apt: waits up to 10 minutes for the dpkg lock. dnf/zypper unchanged.
   - Tested with a fake pacman, not yet on a real CachyOS or Debian machine.
+- GitHub builds: macos-14 no longer exists (retired 2026-11-02), which stopped the first
+  release run; now macos-latest. build-macos.sh sets macOS 13 as the oldest supported
+  version, so a newer build machine doesn't raise it.
 - Not changed: helpers' computers still don't start working by themselves.
 - Tests (serverjobs_test.go): real server command (renews an old episode, finds a new one
   in a feed), timing of the feed check, missing tools, the Setup form and its rights.

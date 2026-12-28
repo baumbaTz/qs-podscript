@@ -122,6 +122,9 @@ func TestReidentifyMissingTools(t *testing.T) {
 	P.Tools, P.Models = t.TempDir(), t.TempDir()
 	defer func() { P = old }()
 	t.Setenv("PATH", "")
+	if fileExists(ffmpegPath()) { // macOS: Homebrew's is found without PATH
+		t.Skip("ffmpeg can't be hidden on this computer")
+	}
 	failed := map[int64]time.Time{}
 	srv := &Server{st: st, worker: newWorker(st), serverMode: true}
 	reidentifyPass(t.Context(), srv, failed)

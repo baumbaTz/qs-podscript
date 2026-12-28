@@ -72,7 +72,7 @@ jobs:
 
   macos:
     needs: check
-    runs-on: macos-14   # Apple Silicon
+    runs-on: macos-latest   # Apple Silicon; not a fixed version: GitHub removes old ones (macos-14 in 2026-11)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

@@ -11,6 +11,8 @@ case "$ARCH" in
   amd64) LIBARCH=x86_64-apple-darwin ;;
   *) echo "unknown ARCH $ARCH"; exit 1 ;;
 esac
+# oldest macOS the program runs on (README-macos.txt), whatever this Mac has
+export MACOSX_DEPLOYMENT_TARGET=13.0
 export GOFLAGS=-mod=mod CGO_ENABLED=1 GOOS=darwin GOARCH=$ARCH
 NAME=qs-podscript-$VERSION-macos-$ARCH
 OUT=dist/$NAME
