@@ -208,11 +208,74 @@ type identifyResult struct {
 	PeopleKnown int
 }
 
+// spanOf: the part of a turn that is compared (long turns: only the beginning).
+func spanOf(t Turn) turnSpan {
+	return turnSpan{t.StartMs, min(t.EndMs, t.StartMs+identifyMaxTurnMs)}
+}
+
+// embedSpan: the voiceprint of a stretch of the audio (nil = not usable).
+func (e *embedder) embedSpan(samples []float32, sp turnSpan) []float32 {
+	a, b := int(sp.StartMs*sampleRate/1000), int(sp.EndMs*sampleRate/1000)
+	if a < 0 || b > len(samples) || b <= a {
+		return nil
+	}
+	return e.embed(samples[a:b])
+}
+
+// handNamedVoices: voices the user named / merged himself - keep his decision.
+func handNamedVoices(corr []Correction) map[int]bool {
+	m := map[int]bool{}
+	for _, c := range corr {
+		if c.Kind == "merge" && !c.Auto {
+			m[c.From] = true
+		}
+	}
+	return m
+}
+
+// turnsToCompare: which turns are compared with the known voices. Not: voices
+// named by hand, very short turns, crosstalk, and movie clips (actors are not
+// the hosts).
+func turnsToCompare(turns []Turn, corr []Correction) []bool {
+	manual := handNamedVoices(corr)
+	overlaps := overlapRegions(turns)
+	clips := markedIntervals(corr, markClip)
+	need := make([]bool, len(turns))
+	for i, t := range turns {
+		d := t.EndMs - t.StartMs
+		need[i] = !(manual[t.Cluster] || d < identifyMinTurnMs || overlapWith(overlaps, t.StartMs, t.EndMs)*2 > d ||
+			markedShare(clips, t.StartMs, t.EndMs) >= 0.5)
+	}
+	return need
+}
+
 // identifyVersion names speaker turns of a version by comparing them with the
 // known people's voiceprints, and stores the result as automatic corrections
 // (replacing earlier automatic identification). samples may be nil: then the
 // version's saved audio is decoded.
 func identifyVersion(ctx context.Context, st *Store, v Version, samples []float32) (identifyResult, error) {
+	return identifyWith(ctx, st, v, func(turns []Turn) (func(Turn) []float32, func(), error) {
+		if samples == nil {
+			if v.AudioFile == "" {
+				return nil, nil, fmt.Errorf("this version has no saved audio")
+			}
+			setStage("Loading audio", -1)
+			var err error
+			if samples, err = decodeAudio(ctx, filepath.Join(P.Audio, v.AudioFile), 0, 0); err != nil {
+				return nil, nil, err
+			}
+		}
+		em, err := newEmbedder()
+		if err != nil {
+			return nil, nil, err
+		}
+		return func(t Turn) []float32 { return em.embedSpan(samples, spanOf(t)) }, em.close, nil
+	})
+}
+
+// identifyWith does the naming; open provides the voiceprint of a turn (from
+// the audio here, or computed by a helper: identjobs.go) and what to do at the end.
+func identifyWith(ctx context.Context, st *Store, v Version, open func([]Turn) (func(Turn) []float32, func(), error)) (identifyResult, error) {
 	res := identifyResult{PerPerson: map[int64]int64{}}
 	ep, err := st.Episode(v.EpisodeID)
 	if err != nil {
@@ -237,32 +300,18 @@ func identifyVersion(ctx context.Context, st *Store, v Version, samples []float3
 		return res, err
 	}
 	corr, _ := st.Corrections(v.ID)
-	manual := map[int]bool{} // voices the user named / merged himself: keep his decision
-	for _, c := range corr {
-		if c.Kind == "merge" && !c.Auto {
-			manual[c.From] = true
-		}
-	}
-	if samples == nil {
-		if v.AudioFile == "" {
-			return res, fmt.Errorf("this version has no saved audio")
-		}
-		setStage("Loading audio", -1)
-		samples, err = decodeAudio(ctx, filepath.Join(P.Audio, v.AudioFile), 0, 0)
-		if err != nil {
-			return res, err
-		}
-	}
-	em, err := newEmbedder()
+	voiceprint, done, err := open(turns)
 	if err != nil {
 		return res, err
 	}
-	defer em.close()
+	defer done()
 
 	th := identifyThreshold(st)
+	manual := handNamedVoices(corr)
 	overlaps := overlapRegions(turns)
-	clips := markedIntervals(corr, markClip) // actors in movie clips are not the hosts
-	assigned := make([]int64, len(turns))    // person id per turn, 0 = none
+	clips := markedIntervals(corr, markClip)
+	need := turnsToCompare(turns, corr)
+	assigned := make([]int64, len(turns)) // person id per turn, 0 = none
 	for i, t := range turns {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
@@ -270,21 +319,11 @@ func identifyVersion(ctx context.Context, st *Store, v Version, samples []float3
 		if i%20 == 0 {
 			setStage("Identifying speakers", i*100/max(len(turns), 1))
 		}
-		d := t.EndMs - t.StartMs
-		res.SpeechMs += d
-		if manual[t.Cluster] || d < identifyMinTurnMs || overlapWith(overlaps, t.StartMs, t.EndMs)*2 > d ||
-			markedShare(clips, t.StartMs, t.EndMs) >= 0.5 {
+		res.SpeechMs += t.EndMs - t.StartMs
+		if !need[i] {
 			continue
 		}
-		end := t.EndMs
-		if d > identifyMaxTurnMs {
-			end = t.StartMs + identifyMaxTurnMs
-		}
-		a, b := int(t.StartMs*sampleRate/1000), int(end*sampleRate/1000)
-		if a < 0 || b > len(samples) || b <= a {
-			continue
-		}
-		vec := em.embed(samples[a:b])
+		vec := voiceprint(t)
 		if vec == nil {
 			continue
 		}
@@ -299,11 +338,11 @@ func identifyVersion(ctx context.Context, st *Store, v Version, samples []float3
 				second = s
 			}
 		}
-		need := th
+		limit := th
 		if !bestRoster {
-			need += identifyOutsiderBonus
+			limit += identifyOutsiderBonus
 		}
-		if best >= need && best-second >= identifyMargin {
+		if best >= limit && best-second >= identifyMargin {
 			assigned[i] = bestID
 		}
 	}

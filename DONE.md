@@ -1,5 +1,26 @@
 # DONE
 
+## 2026-12-29 – v0.44.0 – helpers' computers renew the speaker names of older episodes
+- The server no longer does this by itself. Setup → Older episodes has two switches: the
+  helpers' computers do it (on), this server does it too (off). The old switch from 0.43.0
+  isn't read any more, so the server is off after the update whatever it was.
+- After "Start transcribing" a helper does all new and queued episodes first. Only when none
+  is waiting does it get an older episode that is due; before each one it is asked again
+  whether something new came in.
+- New kind of work "identify" (identjobs.go): the helper loads the server's audio copy and
+  computes the voiceprints of the speaker turns; the server compares them and writes the
+  names. Names set by hand are never touched, and a result with too few or foreign
+  voiceprints is refused and changes nothing.
+- The episode stays finished and readable meanwhile. The reservation is kept in memory for
+  40 minutes (renewed every 10); one that failed is tried again after 24 hours.
+- Still only after nobody confirmed a voice for 6 hours. The helper's log now says so when
+  it gets nothing for that reason.
+- Setup and "Helpers' work" show how many are due and which computer is on which episode.
+- Helpers need 0.44.0; older ones keep transcribing and just don't get this work.
+- identify.go: making voiceprints and naming are two steps now, used by both ways.
+- Tests (identjobs_test.go): order, one computer per episode, refusals, failure, switches.
+  By hand with the real voiceprint model: the same names as the server makes itself.
+
 ## 2026-12-28 – v0.43.0 – the server really looks again at older episodes; feeds are checked by themselves
 - Fixed: since 0.40.0 the job that renews the speaker names of older episodes
   (reident.go) was started by the local app (cmdServe) and not by the server

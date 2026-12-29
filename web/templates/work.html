@@ -36,6 +36,12 @@
 {{if gt $.Data.Waiting (len .)}}<p class="sub">… and {{$.Data.Waiting}} in total.</p>{{end}}
 {{else}}<p class="empty">Nothing is waiting.</p>{{end}}
 
+{{with .Data.Reident}}{{if .Helpers}}
+<h2 class="section-title">Older episodes: speaker names</h2>
+<p class="sub narrow">When nothing above is waiting, running helpers look again at the speaker names of finished episodes. {{if eq .Waiting 0}}None is due.{{else}}{{.Waiting}} due.{{with .Blocking}} {{.}}{{end}}{{end}} <a href="/setup#reidentify">Settings</a></p>
+{{range .AtHelpers}}<p class="sub">Right now: {{.}}</p>{{end}}
+{{end}}{{end}}
+
 <h2 class="section-title">Failed on helpers' computers</h2>
 {{with .Data.Failed}}
 <table class="episodes stack">

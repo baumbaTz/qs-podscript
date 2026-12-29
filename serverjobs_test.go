@@ -35,6 +35,7 @@ func TestServerCommandRunsItsJobs(t *testing.T) {
 	}
 	feedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(testRSS)) }))
 	defer feedSrv.Close()
+	st.SetSetting("server_reidentify", "1")
 	st.db.Exec(`UPDATE feeds SET url=? WHERE id=?`, feedSrv.URL, ep.FeedID)
 	st.db.Exec(`UPDATE feed_sources SET url=? WHERE feed_id=?`, feedSrv.URL, ep.FeedID)
 
@@ -125,6 +126,7 @@ func TestReidentifyMissingTools(t *testing.T) {
 	if fileExists(ffmpegPath()) { // macOS: Homebrew's is found without PATH
 		t.Skip("ffmpeg can't be hidden on this computer")
 	}
+	st.SetSetting("server_reidentify", "1")
 	failed := map[int64]time.Time{}
 	srv := &Server{st: st, worker: newWorker(st), serverMode: true}
 	reidentifyPass(t.Context(), srv, failed)

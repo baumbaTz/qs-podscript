@@ -215,7 +215,8 @@ func claimRemoteJob(ctx context.Context, st *Store) (remoteConf, *Job, error) {
 	for k := 0; k < len(ticked); k++ {
 		c := ticked[(start+k)%len(ticked)]
 		var claim struct {
-			Job *Job `json:"job"`
+			Job  *Job   `json:"job"`
+			Note string `json:"note"`
 		}
 		if err := apiCall(ctx, c, http.MethodPost, "/api/v1/work/claim", map[string]string{}, &claim); err != nil {
 			if ctx.Err() != nil {
@@ -231,6 +232,9 @@ func claimRemoteJob(ctx context.Context, st *Store) (remoteConf, *Job, error) {
 		if claim.Job != nil {
 			claimTurn.Store(int64(start + k + 1)) // the next one goes first next time
 			return c, claim.Job, nil
+		}
+		if claim.Note != "" {
+			logf("   server %s: %s", c.Label(), claim.Note)
 		}
 	}
 	if failed == len(ticked) {
@@ -249,7 +253,9 @@ func releaseRemoteJob(c remoteConf, job *Job, why string) {
 func runRemoteJob(ctx context.Context, st *Store, c remoteConf, job *Job) (err error) {
 	label := fmt.Sprintf("server-ep%d", job.EpisodeID)
 	logf("")
-	if job.Kind == jobDiarize {
+	if job.Kind == jobIdentify {
+		logf("== For the server %s: %s – %s (new look at the speaker names)", c.Label(), job.Podcast, job.Title)
+	} else if job.Kind == jobDiarize {
 		logf("== For the server %s: %s – %s (speaker detection only)", c.Label(), job.Podcast, job.Title)
 	} else {
 		logf("== For the server %s: %s – %s", c.Label(), job.Podcast, job.Title)
@@ -294,6 +300,8 @@ func runRemoteJob(ctx context.Context, st *Store, c remoteConf, job *Job) (err e
 		res, audio, err = transcribeJob(ctx, st, job, work, label)
 	case jobDiarize:
 		res, err = diarizeJob(ctx, st, c, job, work)
+	case jobIdentify:
+		res, err = identifyJob(ctx, c, job, work)
 	default:
 		err = fmt.Errorf("unknown kind of work %q - please update QS-PodScript", job.Kind)
 	}

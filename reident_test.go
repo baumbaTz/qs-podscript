@@ -253,13 +253,13 @@ func TestReidentifySetupSection(t *testing.T) {
 	}
 
 	body := get("/setup")
-	if !complete(body) || !strings.Contains(body, `id="reidentify"`) || !strings.Contains(body, "Look again at older episodes automatically") ||
+	if !complete(body) || !strings.Contains(body, `id="reidentify"`) || !strings.Contains(body, "computers do it, whenever they are running") ||
 		!strings.Contains(body, "1 episode waiting for a new look") || !strings.Contains(body, "Somebody confirmed a voice recently") {
 		t.Fatalf("setup section: complete %v, has section %v, waiting text %v, quiet note %v", complete(body),
 			strings.Contains(body, `id="reidentify"`), strings.Contains(body, "1 episode waiting"), strings.Contains(body, "Somebody confirmed"))
 	}
-	if !strings.Contains(body, `name="on" value="1" checked`) {
-		t.Fatal("the switch is not on by default")
+	if !strings.Contains(body, `name="helpers" value="1" checked`) || strings.Contains(body, `name="server" value="1" checked`) {
+		t.Fatal("by default the helpers do it and the server doesn't")
 	}
 
 	// switch off (an unticked box sends nothing)
@@ -268,10 +268,10 @@ func TestReidentifySetupSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "/setup") || st.Setting("auto_reidentify", "1") != "0" {
-		t.Fatalf("switching off: status %d, location %q, setting %q", resp.StatusCode, resp.Header.Get("Location"), st.Setting("auto_reidentify", "1"))
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "/setup") || helpersReidentifyOn(st) || serverReidentifyOn(st) {
+		t.Fatalf("switching off: status %d, location %q, setting %q", resp.StatusCode, resp.Header.Get("Location"), st.Setting("helpers_reidentify", "1"))
 	}
-	if body = get("/setup"); !strings.Contains(body, "Switched off.") || strings.Contains(body, `name="on" value="1" checked`) {
+	if body = get("/setup"); !strings.Contains(body, "Switched off.") || strings.Contains(body, `value="1" checked> The helpers`) {
 		t.Fatal("the page doesn't show the switch as off")
 	}
 	// and a pass does nothing while it is off

@@ -72,6 +72,9 @@ type Job struct {
 	// server, e.g. /audio/ep5_v9.ogg); the transcript stays (from SourceVersion).
 	Kind          string `json:"kind,omitempty"`
 	SourceVersion int64  `json:"source_version,omitempty"`
+	// Kind "identify" = voiceprints of these stretches of the server's audio copy (identjobs.go)
+	VoiceModel string     `json:"voice_model,omitempty"`
+	Spans      []turnSpan `json:"spans,omitempty"`
 }
 
 const (
@@ -94,6 +97,7 @@ type JobResult struct {
 	Tokens         []Token            `json:"tokens"`
 	Turns          []Turn             `json:"turns"`
 	Embeddings     []ClusterEmbedding `json:"embeddings"`
+	Vectors        []turnVector       `json:"vectors,omitempty"`
 }
 
 // ---------------------------------------------------------------- tokens
@@ -570,6 +574,16 @@ func (s *Server) handleAPIClaim(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if job == nil && in.EpisodeID == 0 && in.FeedID == 0 {
+		// no new episode is waiting: older ones may need another look
+		ijob, note, err := s.claimIdentify(r.Context(), u, s.st.tokenName(bearerToken(r)), r.Header.Get(apiVersionHdr))
+		if err != nil {
+			apiError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"job": ijob, "note": note})
+		return
+	}
 	if job == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"job": nil})
 		return
@@ -581,6 +595,11 @@ func (s *Server) handleAPIClaim(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAPIProgress(w http.ResponseWriter, r *http.Request) {
 	u := s.apiUser(w, r)
 	if u == nil {
+		return
+	}
+	if _, ok := s.idents.get(r.PathValue("lease"), u.ID); ok {
+		s.idents.extend(r.PathValue("lease"))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 	if err := s.st.ExtendLease(r.PathValue("lease"), u.ID); err != nil {
@@ -597,6 +616,12 @@ func (s *Server) handleAPIFail(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct{ Error string }
 	json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in)
+	if l, ok := s.idents.get(r.PathValue("lease"), u.ID); ok {
+		s.idents.end(r.PathValue("lease"))
+		s.identFailed(l, whoOn(u.Name, l.Device), in.Error)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 	var epID int64
 	var epTitle string
 	s.st.db.QueryRow(`SELECT id, title FROM episodes WHERE lease_hash=?`, tokenHash(r.PathValue("lease"))).Scan(&epID, &epTitle)
@@ -621,6 +646,10 @@ func (s *Server) handleAPIResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lease := r.PathValue("lease")
+	if l, ok := s.idents.get(lease, u.ID); ok {
+		s.handleIdentResult(w, r, u, lease, l)
+		return
+	}
 	ep, err := s.st.leaseEpisode(lease, u.ID)
 	if err != nil {
 		apiError(w, http.StatusGone, err.Error())
@@ -790,7 +819,7 @@ func (s *Server) handleWork(w http.ResponseWriter, r *http.Request) {
 	var waiting int
 	s.st.db.QueryRow(`SELECT COUNT(*) FROM episodes WHERE status IN ('new','queued')`).Scan(&waiting)
 	s.render(w, r, "work", "Helpers' work", "users", map[string]any{
-		"Reserved": s.st.Reservations(), "Failed": s.st.failedOnWorkers(50), "Waiting": waiting, "Now": time.Now().Unix(),
+		"Reserved": s.st.Reservations(), "Reident": s.reidentSummary(), "Failed": s.st.failedOnWorkers(50), "Waiting": waiting, "Now": time.Now().Unix(),
 		"Queue": s.st.waitingJobs(30), "SelfTranscribes": !s.helpersOnly(),
 	})
 }

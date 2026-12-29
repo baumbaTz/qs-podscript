@@ -32,9 +32,10 @@ type Server struct {
 	st         *Store
 	worker     *Worker
 	pages      map[string]*template.Template
-	serverMode bool   // qs-podscript server: logins, rights, public read-only pages
-	localURL   string // local mode: own address, e.g. http://127.0.0.1:8321/
-	proxyPort  int    // local mode: first port tried for the server pages
+	serverMode bool      // qs-podscript server: logins, rights, public read-only pages
+	localURL   string    // local mode: own address, e.g. http://127.0.0.1:8321/
+	proxyPort  int       // local mode: first port tried for the server pages
+	idents     identJobs // server mode: older episodes helpers are looking at (identjobs.go)
 }
 
 func cmdServe(ctx context.Context, args []string) error {

@@ -213,11 +213,13 @@
 
 <section class="setup-sec" id="reidentify">
 <h2 class="section-title">Older episodes</h2>
-<p class="sub narrow">The more voices people confirm, the better the computer recognises who is speaking. So this server looks again at the speaker names of finished episodes by itself, one at a time, in the background: it redoes only the naming step (from the saved audio, on this server's processor – no helper computer is needed and the speaker detection itself is not repeated). Names people set by hand are never touched. It starts when somebody's confirmed voice data has grown or shrunk by a quarter ({{.Data.Reident.GainPct}} %, at least {{.Data.Reident.GainSec}} seconds) since an episode was last looked at, and only after nobody confirmed a voice for {{.Data.Reident.QuietH}} hours, so a checking session is finished first.</p>
+<p class="sub narrow">The more voices people confirm, the better the computer recognises who is speaking. So the speaker names of finished episodes are looked at again: only the naming step, from the saved audio – the speaker detection itself is not repeated, and names people set by hand are never touched. An episode is due when somebody's confirmed voice data has grown or shrunk by a quarter ({{.Data.Reident.GainPct}} %, at least {{.Data.Reident.GainSec}} seconds) since it was last looked at, and only after nobody confirmed a voice for {{.Data.Reident.QuietH}} hours, so a checking session is finished first.</p>
 <form method="post" action="/settings/reidentify" class="form">
-  <label class="radio"><input type="checkbox" name="on" value="1" {{if .Data.Reident.On}}checked{{end}}> Look again at older episodes automatically</label>
-  <p class="sub">{{if not .Data.Reident.On}}Switched off.{{else if eq .Data.Reident.Waiting 0}}Nothing is waiting: every finished episode was named with today's voice data.{{else}}{{.Data.Reident.Waiting}} episode{{if ne .Data.Reident.Waiting 1}}s{{end}} waiting for a new look.{{with .Data.Reident.Blocking}} {{.}}{{end}}{{end}}</p>
-  {{with .Data.Reident.Now}}<p class="sub">Right now: {{.}}</p>{{end}}
+  <label class="radio"><input type="checkbox" name="helpers" value="1" {{if .Data.Reident.Helpers}}checked{{end}}> The helpers' computers do it, whenever they are running and no new episode is waiting</label>
+  <label class="radio"><input type="checkbox" name="server" value="1" {{if .Data.Reident.Server}}checked{{end}}> This server does it too, in the background on its own processor</label>
+  <p class="sub">{{if not (or .Data.Reident.Server .Data.Reident.Helpers)}}Switched off.{{else if eq .Data.Reident.Waiting 0}}Nothing is waiting: every finished episode was named with today's voice data.{{else}}{{.Data.Reident.Waiting}} episode{{if ne .Data.Reident.Waiting 1}}s{{end}} waiting for a new look.{{with .Data.Reident.Blocking}} {{.}}{{end}}{{end}}</p>
+  {{range .Data.Reident.AtHelpers}}<p class="sub">Right now: {{.}}</p>{{end}}
+  {{with .Data.Reident.Now}}<p class="sub">Right now: {{.}} – this server</p>{{end}}
   {{if .Data.Reident.Done}}<p class="sub">Renewed since the server started: {{.Data.Reident.Done}}, the last one {{datetime .Data.Reident.Last}}.</p>{{end}}
   {{with .Data.Reident.Err}}<p class="sub">Last problem: {{.}}</p>{{end}}
   <button type="submit">Save</button>

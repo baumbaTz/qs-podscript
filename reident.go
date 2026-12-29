@@ -20,7 +20,8 @@ import (
 // the passages people confirmed. More confirmed passages -> better voiceprints
 // -> an episode that was named a month ago could be named better today. The
 // server therefore redoes that step by itself, in the background, for episodes
-// that are finished:
+// that are finished - on the helpers' computers when no new episode is waiting
+// (identjobs.go), and on the server itself only if that is switched on in Setup:
 //
 //   - Every version remembers which voice data its automatic names were made
 //     with (versions.ident_stamp). A new episode gets its stamp the moment it is
@@ -28,14 +29,13 @@ import (
 //   - An episode is "stale" when that stamp no longer matches the voice data it
 //     would be identified with today – but only if somebody's data changed
 //     MEANINGFULLY (by a quarter or more, and at least 20 seconds), so adding
-//     one more passage to a person who already has an hour doesn't send the
-//     server through every episode again.
+//     one more passage to a person who already has an hour doesn't start
+//     every episode again.
 //   - It starts only after nobody added a voice sample for six hours (checking
-//     sessions are over), when nothing else runs on the server, and goes through
-//     the stale episodes one at a time, newest first. This is only the
-//     identification step on the server's CPU from the saved audio and the stored
-//     voices: no helper computer is involved and the speaker detection itself
-//     (who spoke when) is not redone. Names people set by hand are never touched.
+//     sessions are over) and goes through the stale episodes newest first; the
+//     server itself does so only when nothing else runs on it. This is only the
+//     identification step from the saved audio and the stored voices: the speaker
+//     detection itself (who spoke when) is not redone. Names people set by hand are never touched.
 
 const (
 	reidentMinGainSec = 20            // a person's voice data counts as changed by at least this many seconds ...
@@ -52,6 +52,7 @@ var reidentFirstWait = 2 * time.Minute // after the server starts
 var reidentNow struct {
 	sync.Mutex
 	Title string    // the episode being looked at ("" = none)
+	Ver   int64     // its version
 	Left  int       // still to do in this pass, including that one
 	Done  int       // renewed since the server started
 	Last  time.Time // when the last one was finished
@@ -64,11 +65,17 @@ func reidentNote(f func()) {
 	f()
 }
 
-// reidentTools: what the naming step needs on this server. A server that never
+// reidentBusyWith: the version the server itself is looking at (0 = none).
+func reidentBusyWith() (v int64) {
+	reidentNote(func() { v = reidentNow.Ver })
+	return
+}
+
+// voiceTools: what making voiceprints needs on this computer. One that never
 // transcribed may not have the (small) voiceprint model yet: get it.
-func reidentTools(ctx context.Context) error {
+func voiceTools(ctx context.Context) error {
 	if !fileExists(ffmpegPath()) {
-		return fmt.Errorf("ffmpeg is missing on this server (Setup installs it)")
+		return fmt.Errorf("ffmpeg is missing on this computer (Setup installs it)")
 	}
 	if !fileExists(embeddingModelPath()) {
 		logf("Downloading voiceprint model")
@@ -255,7 +262,11 @@ func (s *Store) staleIdent(skip map[int64]time.Time) ([]staleEpisode, error) {
 
 // ----------------------------------------------------------------- the background job
 
-func autoReidentifyOn(st *Store) bool { return st.Setting("auto_reidentify", "1") == "1" }
+// The server itself only does it when an admin switched that on; the helpers do
+// it unless that was switched off. (Until 0.43.0 there was only "auto_reidentify",
+// on by default; it isn't read any more.)
+func serverReidentifyOn(st *Store) bool  { return st.Setting("server_reidentify", "0") == "1" }
+func helpersReidentifyOn(st *Store) bool { return st.Setting("helpers_reidentify", "1") == "1" }
 
 // reidentReady: may a pass start / go on now?
 func reidentReady(s *Server, since time.Time) bool {
@@ -280,20 +291,24 @@ func runReidentify(ctx context.Context, s *Server) {
 // reidentifyPass: one go through the stale episodes, until none is left, the
 // switch is turned off, new voice data arrives or the server has other work.
 func reidentifyPass(ctx context.Context, s *Server, failed map[int64]time.Time) {
-	if !autoReidentifyOn(s.st) {
+	if !serverReidentifyOn(s.st) {
 		return
 	}
 	started := time.Now()
 	if !reidentReady(s, started) {
 		return
 	}
-	todo, err := s.st.staleIdent(failed)
+	skip := s.idents.skip() // helpers are at these, or failed
+	for v, t := range failed {
+		skip[v] = t
+	}
+	todo, err := s.st.staleIdent(skip)
 	if err != nil || len(todo) == 0 {
 		return
 	}
 	// without any voice data there is nothing to compare, so no tools are needed
 	if sec, _ := s.st.voiceSeconds(); len(sec) > 0 {
-		if err := reidentTools(ctx); err != nil {
+		if err := voiceTools(ctx); err != nil {
 			logf("Can't renew the speaker names of older episodes: %v", err)
 			reidentNote(func() { reidentNow.Err = err.Error() })
 			return
@@ -301,13 +316,16 @@ func reidentifyPass(ctx context.Context, s *Server, failed map[int64]time.Time) 
 	}
 	logf("Looking again at the speaker names of older episodes: %d to do", len(todo))
 	reidentNote(func() { reidentNow.Err = "" })
-	defer reidentNote(func() { reidentNow.Title, reidentNow.Left = "", 0 })
+	defer reidentNote(func() { reidentNow.Title, reidentNow.Ver, reidentNow.Left = "", 0, 0 })
 	done := 0
 	for i, t := range todo {
-		if ctx.Err() != nil || !autoReidentifyOn(s.st) || !reidentReady(s, started) {
+		if ctx.Err() != nil || !serverReidentifyOn(s.st) || !reidentReady(s, started) {
 			break
 		}
-		reidentNote(func() { reidentNow.Title, reidentNow.Left = t.Title, len(todo)-i })
+		if _, taken := s.idents.skip()[t.VersionID]; taken {
+			continue // a helper took it meanwhile
+		}
+		reidentNote(func() { reidentNow.Title, reidentNow.Ver, reidentNow.Left = t.Title, t.VersionID, len(todo)-i })
 		t0 := time.Now()
 		v, err := s.st.Version(t.VersionID)
 		if err == nil {
@@ -342,20 +360,22 @@ func reidentifyPass(ctx context.Context, s *Server, failed map[int64]time.Time) 
 // ----------------------------------------------------------------- Setup
 
 type reidentInfo struct {
-	On       bool
-	Waiting  int
-	QuietH   int
-	GainPct  int
-	GainSec  int
-	Blocking string // why nothing happens right now ("" = nothing in the way)
-	Now      string // the episode it is busy with
-	Done     int    // renewed since the server started
-	Last     int64
-	Err      string
+	Server    bool // the server does it itself
+	Helpers   bool // the helpers' computers do it
+	Waiting   int
+	QuietH    int
+	GainPct   int
+	GainSec   int
+	Blocking  string   // why nothing happens right now ("" = nothing in the way)
+	Now       string   // the episode the server is busy with
+	AtHelpers []string // the ones helpers are busy with
+	Done      int      // renewed since the server started
+	Last      int64
+	Err       string
 }
 
 func (s *Server) reidentSummary() reidentInfo {
-	info := reidentInfo{On: autoReidentifyOn(s.st), QuietH: int(reidentQuiet / time.Hour), GainPct: reidentMinGainPct, GainSec: reidentMinGainSec}
+	info := reidentInfo{Server: serverReidentifyOn(s.st), Helpers: helpersReidentifyOn(s.st), QuietH: int(reidentQuiet / time.Hour), GainPct: reidentMinGainPct, GainSec: reidentMinGainSec}
 	reidentNote(func() {
 		info.Now, info.Done, info.Err = reidentNow.Title, reidentNow.Done, reidentNow.Err
 		if !reidentNow.Last.IsZero() {
@@ -365,10 +385,13 @@ func (s *Server) reidentSummary() reidentInfo {
 	if list, err := s.st.staleIdent(nil); err == nil {
 		info.Waiting = len(list)
 	}
-	if info.Waiting > 0 && info.On {
+	for _, l := range s.idents.list() {
+		info.AtHelpers = append(info.AtHelpers, l.Title+" – "+whoOn(l.User, l.Device))
+	}
+	if info.Waiting > 0 && (info.Server || info.Helpers) {
 		if left := reidentQuiet - time.Since(s.st.lastVoiceChange()); left > 0 {
 			info.Blocking = fmt.Sprintf("Somebody confirmed a voice recently – it starts in about %d hour(s) if nobody adds more.", int(left/time.Hour)+1)
-		} else if s.worker.Busy() {
+		} else if info.Server && !info.Helpers && s.worker.Busy() {
 			info.Blocking = "This server is busy with another job right now."
 		}
 	}
@@ -376,11 +399,18 @@ func (s *Server) reidentSummary() reidentInfo {
 }
 
 func (s *Server) handleReidentifySettings(w http.ResponseWriter, r *http.Request) {
-	on := r.FormValue("on") == "1"
-	s.st.SetSetting("auto_reidentify", map[bool]string{true: "1", false: "0"}[on])
-	if on {
-		back(w, r, "/setup#reidentify", "Saved: older episodes are looked at again automatically.", "")
-		return
+	val := map[bool]string{true: "1", false: "0"}
+	server, helpers := r.FormValue("server") == "1", r.FormValue("helpers") == "1"
+	s.st.SetSetting("server_reidentify", val[server])
+	s.st.SetSetting("helpers_reidentify", val[helpers])
+	msg := "Saved: speaker names of older episodes are no longer renewed."
+	switch {
+	case server && helpers:
+		msg = "Saved: the helpers' computers and this server renew the speaker names of older episodes."
+	case server:
+		msg = "Saved: only this server renews the speaker names of older episodes."
+	case helpers:
+		msg = "Saved: only the helpers' computers renew the speaker names of older episodes."
 	}
-	back(w, r, "/setup#reidentify", "Saved: the server no longer renews speaker names by itself.", "")
+	back(w, r, "/setup#reidentify", msg, "")
 }

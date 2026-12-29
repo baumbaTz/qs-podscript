@@ -3,10 +3,9 @@
 Cleaned up 2026-09-27: only what Batz decided to keep. Order = planned order.
 Updated 2026-10-04 (v0.35.0) - see HANDOFF.md for the overall state.
 
-## After v0.43.0
-- [ ] Batz: update the server, then look at Setup → Older episodes: it should name the
-      episode it is working on a few minutes after the start (or say that somebody
-      confirmed a voice in the last 6 hours).
+## After v0.44.0
+- [ ] Batz: update server and helpers, press "Start transcribing" on a helper with nothing
+      new waiting: it should go through older episodes ("new look at the speaker names").
 - [ ] Batz: Setup → New episodes: "Last read" should be recent.
 - [ ] Batz: run the new install.sh on the CachyOS PC (waits for other updates, runs
       pacman -Syu) and on the Debian server (apt waits too).
