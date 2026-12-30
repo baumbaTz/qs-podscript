@@ -18,7 +18,7 @@ import (
 // The readable transcript is built at display time (see merge.go). That makes
 // relabeling speakers instant and lets us re-run only diarization later.
 
-const schemaVersion = 22
+const schemaVersion = 23
 
 var schema = []string{
 	`CREATE TABLE settings(
@@ -374,6 +374,22 @@ func (s *Store) migrate() error {
 				day TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(token_id, day))`,
 			// a podcast can be left out of the public API while staying on the website
 			`ALTER TABLE feeds ADD COLUMN api_hidden INTEGER NOT NULL DEFAULT 0`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return fmt.Errorf("%w\n%s", err, q)
+			}
+		}
+	}
+	if v < 23 {
+		for _, q := range []string{
+			// where several people talk at once, for detection engines whose turns
+			// have one speaker at a time (nemotron.go)
+			`CREATE TABLE overlaps(version_id INTEGER NOT NULL REFERENCES versions(id) ON DELETE CASCADE,
+				start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL)`,
+			`CREATE INDEX idx_overlaps_version ON overlaps(version_id)`,
+			// redo the speaker detection of the whole podcast (redo.go): 0 = no,
+			// 1 = yes, 2 = yes and keep the previous versions
+			`ALTER TABLE feeds ADD COLUMN redo_speakers INTEGER NOT NULL DEFAULT 0`,
 		} {
 			if _, err := tx.Exec(q); err != nil {
 				return fmt.Errorf("%w\n%s", err, q)
@@ -825,7 +841,26 @@ func (s *Store) SaveTranscription(versionID int64, segs []Segment, toks []Token)
 	return tx.Commit()
 }
 
-func (s *Store) SaveDiarization(versionID int64, turns []Turn, embs []ClusterEmbedding) error {
+// Overlaps: stretches with several speakers, as far as the engine said so
+// separately (see speechOverlaps).
+func (s *Store) Overlaps(versionID int64) ([]turnSpan, error) {
+	rows, err := s.db.Query(`SELECT start_ms,end_ms FROM overlaps WHERE version_id=? ORDER BY start_ms`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []turnSpan
+	for rows.Next() {
+		var x turnSpan
+		if err := rows.Scan(&x.StartMs, &x.EndMs); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveDiarization(versionID int64, turns []Turn, overlaps []turnSpan, embs []ClusterEmbedding) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -834,6 +869,11 @@ func (s *Store) SaveDiarization(versionID int64, turns []Turn, embs []ClusterEmb
 	for _, t := range turns {
 		if _, err := tx.Exec(`INSERT INTO turns(version_id,start_ms,end_ms,cluster) VALUES(?,?,?,?)`,
 			versionID, t.StartMs, t.EndMs, t.Cluster); err != nil {
+			return err
+		}
+	}
+	for _, o := range overlaps {
+		if _, err := tx.Exec(`INSERT INTO overlaps(version_id,start_ms,end_ms) VALUES(?,?,?)`, versionID, o.StartMs, o.EndMs); err != nil {
 			return err
 		}
 	}

@@ -74,7 +74,7 @@ func cmdSpeakerBench(args []string) error {
 			}
 			if !fileExists(diarizeModelPath(m)) {
 				fmt.Printf("  %-10s downloading…\n", m)
-				if err := downloadFile(context.Background(), speakerModelsURL+diarizeModels[m], diarizeModelPath(m), "speaker model "+m); err != nil {
+				if err := downloadSpeakerModel(context.Background(), m); err != nil {
 					return err
 				}
 			}
@@ -89,6 +89,21 @@ func cmdSpeakerBench(args []string) error {
 				c := diarizationConfig(o)
 				c.Segmentation.Provider, c.Embedding.Provider = provider, provider
 				t0 := time.Now()
+				if m == nemotronKey {
+					p, err := nemotronProbs(samples, diarizeModelPath(m), provider)
+					if err != nil {
+						fmt.Printf("  %-10s %v\n", m, err)
+						continue
+					}
+					el := time.Since(t0).Seconds()
+					turns, _ := nemotronTurns(p)
+					voices := map[int]bool{}
+					for _, t := range turns {
+						voices[t.Cluster] = true
+					}
+					fmt.Printf("  %-10s %7.1fs  (%.1fx real time)  %2d voices, %d turns\n", m, el, secs/el, len(voices), len(turns))
+					continue
+				}
 				sd := sherpa.NewOfflineSpeakerDiarization(c)
 				if sd == nil {
 					fmt.Printf("  %-10s could not load the model\n", m)

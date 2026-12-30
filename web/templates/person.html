@@ -43,6 +43,7 @@
       <div class="hit-head">
         {{if .EpisodeID}}<a class="hit-ep" href="/episodes/{{.EpisodeID}}?v={{.VersionID}}#t{{.StartMs}}">{{.EpisodeTitle}}</a>{{else}}<span class="sub">episode version removed</span>{{end}}
         <span class="sub">{{clock .StartMs}} &middot; {{secs .Seconds}}</span>
+        {{if eq .Source "doubtful"}}<span class="tag-soft">doesn't sound like the others – not used</span>{{end}}
       </div>
 
       {{if .Words}}

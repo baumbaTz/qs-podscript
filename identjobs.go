@@ -47,6 +47,7 @@ type turnVector struct {
 }
 
 type identLease struct {
+	Kind                         string // jobIdentify, or jobDiarize for redoing a podcast (redo.go)
 	EpisodeID, VersionID, UserID int64
 	Title, User, Device          string
 	Spans                        int
@@ -150,6 +151,9 @@ func (s *Server) claimIdentify(ctx context.Context, u *User, device, workerVersi
 	if v := reidentBusyWith(); v != 0 {
 		skip[v] = time.Now() // the server itself is at it
 	}
+	for _, t := range s.st.redoWaiting(nil) {
+		skip[t.VersionID] = time.Now() // gets new speakers first, and names with them
+	}
 	todo, err := s.st.staleIdent(skip)
 	if err != nil || len(todo) == 0 {
 		return nil, "", err
@@ -190,7 +194,7 @@ func (s *Server) claimIdentify(ctx context.Context, u *User, device, workerVersi
 		if err != nil {
 			return nil, "", err
 		}
-		s.idents.add(lease, identLease{EpisodeID: ep.ID, VersionID: v.ID, UserID: u.ID, Title: ep.Title, User: u.Name, Device: device,
+		s.idents.add(lease, identLease{Kind: jobIdentify, EpisodeID: ep.ID, VersionID: v.ID, UserID: u.ID, Title: ep.Title, User: u.Name, Device: device,
 			Spans: len(spans), Since: time.Now(), Expires: time.Now().Add(identLeaseTime)})
 		return &Job{Lease: lease, EpisodeID: ep.ID, Title: ep.Title, Podcast: f.Title, Kind: jobIdentify, SourceVersion: v.ID,
 			AudioURL: "/audio/" + v.AudioFile, VoiceModel: embeddingFile, Spans: spans}, "", nil
@@ -217,8 +221,9 @@ func identSpans(st *Store, v Version) ([]turnSpan, error) {
 	if err != nil {
 		return nil, err
 	}
+	extra, _ := st.Overlaps(v.ID)
 	var out []turnSpan
-	for i, need := range turnsToCompare(turns, corr) {
+	for i, need := range turnsToCompare(turns, corr, extra) {
 		if need {
 			out = append(out, spanOf(turns[i]))
 		}
@@ -301,18 +306,70 @@ func (s *Server) storeIdentResult(l identLease, res *JobResult) (identifyResult,
 	if err != nil {
 		return none, err
 	}
-	if len(refs) > 0 {
-		for _, x := range res.Vectors {
-			if len(x.Vec) != len(refs[0].centroid) {
-				return none, errors.New("the voiceprints don't fit this server's")
-			}
-		}
+	if !vectorsFit(refs, res.Vectors) {
+		return none, errors.New("the voiceprints don't fit this server's")
 	}
 	// fewer than half: the helper had other or broken audio - keep the names we have
 	if len(res.Vectors)*2 < l.Spans {
 		return none, fmt.Errorf("only %d of %d voiceprints arrived", len(res.Vectors), l.Spans)
 	}
 	return identifyFromVectors(s.st, v, res.Vectors)
+}
+
+func vectorsFit(refs []personRef, vecs []turnVector) bool {
+	for _, x := range vecs {
+		if len(refs) > 0 && len(x.Vec) != len(refs[0].centroid) {
+			return false
+		}
+	}
+	return true
+}
+
+// identifyResultOf names the speakers of a version a helper just made: with the
+// voiceprints it sent along, or (older helpers) by computing them here.
+func identifyResultOf(ctx context.Context, st *Store, v *Version, vecs []turnVector) {
+	if ep, err := st.Episode(v.EpisodeID); err == nil && len(vecs) > 0 {
+		if refs, err := personRefs(st, ep.FeedID, ep.ID); err == nil && vectorsFit(refs, vecs) {
+			res, err := identifyFromVectors(st, *v, vecs)
+			if err != nil {
+				logf("   warning: speaker identification failed: %v", err)
+			} else if res.PeopleKnown > 0 {
+				logf("   identified: %s", res)
+			}
+			return
+		}
+	}
+	if v.AudioFile != "" && fileExists(embeddingModelPath()) {
+		runIdentify(ctx, st, v, nil)
+	}
+}
+
+// turnVectors: the voiceprints of all turns that can be compared, sent along
+// with new speaker detections so the server doesn't have to compute them.
+func turnVectors(ctx context.Context, samples []float32, turns []Turn, overlaps []turnSpan) []turnVector {
+	if err := voiceTools(ctx); err != nil {
+		return nil
+	}
+	em, err := newEmbedder()
+	if err != nil {
+		return nil
+	}
+	defer em.close()
+	var out []turnVector
+	for i, need := range turnsToCompare(turns, nil, overlaps) {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if i%20 == 0 {
+			setStage("Comparing voices", i*100/len(turns))
+		}
+		if need {
+			if v := em.embedSpan(samples, spanOf(turns[i])); v != nil {
+				out = append(out, turnVector{spanOf(turns[i]), v})
+			}
+		}
+	}
+	return out
 }
 
 func (s *Server) identFailed(l identLease, who, msg string) {

@@ -39,6 +39,9 @@ type DiarizeOpts struct {
 }
 
 func (o DiarizeOpts) String() string {
+	if o.Model == nemotronKey {
+		return "nemotron-3" // nothing to set
+	}
 	return fmt.Sprintf("%s, step %.1fs, threshold %.2f", o.Model, o.Step*10, o.Threshold)
 }
 
@@ -146,7 +149,21 @@ func readWav16k(path string) ([]float32, error) {
 // diarize runs speaker diarization over the whole episode and computes one
 // voice embedding per detected speaker cluster (used later to match clusters
 // to known people across episodes).
-func diarize(samples []float32, o DiarizeOpts) ([]Turn, []ClusterEmbedding, error) {
+func diarize(samples []float32, o DiarizeOpts) ([]Turn, []turnSpan, []ClusterEmbedding, error) {
+	if len(samples) == 0 {
+		return nil, nil, nil, fmt.Errorf("no audio samples")
+	}
+	if o.Model == nemotronKey {
+		prov := inProcessProvider()
+		release := gpuGuard(prov)
+		p, err := nemotronProbs(samples, diarizeModelPath(o.Model), prov)
+		release()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		turns, overlaps := nemotronTurns(p)
+		return finishDiarize(samples, turns, overlaps)
+	}
 	c := diarizationConfig(o)
 	release := gpuGuard(c.Embedding.Provider)
 	defer func() { release() }()
@@ -158,12 +175,9 @@ func diarize(samples []float32, o DiarizeOpts) ([]Turn, []ClusterEmbedding, erro
 		sd = sherpa.NewOfflineSpeakerDiarization(c)
 	}
 	if sd == nil {
-		return nil, nil, fmt.Errorf("could not load diarization models")
+		return nil, nil, nil, fmt.Errorf("could not load diarization models")
 	}
 	defer sherpa.DeleteOfflineSpeakerDiarization(sd)
-	if len(samples) == 0 {
-		return nil, nil, fmt.Errorf("no audio samples")
-	}
 
 	segs := sd.Process(samples)
 	turns := make([]Turn, 0, len(segs))
@@ -174,6 +188,11 @@ func diarize(samples []float32, o DiarizeOpts) ([]Turn, []ClusterEmbedding, erro
 			Cluster: s.Speaker,
 		})
 	}
+	return finishDiarize(samples, turns, nil)
+}
+
+// finishDiarize sorts and numbers the voices and makes their voiceprints.
+func finishDiarize(samples []float32, turns []Turn, overlaps []turnSpan) ([]Turn, []turnSpan, []ClusterEmbedding, error) {
 	sort.Slice(turns, func(i, j int) bool { return turns[i].StartMs < turns[j].StartMs })
 	// sherpa's cluster ids can have gaps (0,1,3,5...); renumber by first appearance
 	remap := map[int]int{}
@@ -186,13 +205,13 @@ func diarize(samples []float32, o DiarizeOpts) ([]Turn, []ClusterEmbedding, erro
 		turns[i].Cluster = n
 	}
 
-	embs, err := clusterEmbeddings(samples, turns)
+	embs, err := clusterEmbeddings(samples, turns, overlaps)
 	if err != nil {
 		// Not fatal: the transcript is still useful, speaker matching just
 		// can't use this version until it is re-diarized.
 		logf("  warning: could not compute speaker embeddings: %v", err)
 	}
-	return turns, embs, nil
+	return turns, overlaps, embs, nil
 }
 
 const (
@@ -201,7 +220,7 @@ const (
 	embedMinTurnSecs = 1.0  // ignore very short turns (often clipped or crosstalk)
 )
 
-func clusterEmbeddings(samples []float32, turns []Turn) ([]ClusterEmbedding, error) {
+func clusterEmbeddings(samples []float32, turns []Turn, extra []turnSpan) ([]ClusterEmbedding, error) {
 	prov := inProcessProvider()
 	defer gpuGuard(prov)()
 	ex := sherpa.NewSpeakerEmbeddingExtractor(&sherpa.SpeakerEmbeddingExtractorConfig{
@@ -214,7 +233,7 @@ func clusterEmbeddings(samples []float32, turns []Turn) ([]ClusterEmbedding, err
 	}
 	defer sherpa.DeleteSpeakerEmbeddingExtractor(ex)
 
-	overlaps := overlapRegions(turns)
+	overlaps := speechOverlaps(turns, extra)
 	byCluster := map[int][]Turn{}
 	allByCluster := map[int][]Turn{}
 	for _, t := range turns {

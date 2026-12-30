@@ -171,7 +171,7 @@ func stampChanged(old, cur string) bool {
 
 // voiceSeconds: confirmed seconds per person (voiceprints of the current model only)
 func (s *Store) voiceSeconds() (map[int64]int, error) {
-	rows, err := s.db.Query(`SELECT person_id, COALESCE(SUM(seconds),0) FROM voice_samples WHERE model=? GROUP BY person_id`, embeddingFile)
+	rows, err := s.db.Query(`SELECT person_id, COALESCE(SUM(seconds),0) FROM voice_samples WHERE model=? AND source<>? GROUP BY person_id`, embeddingFile, sampleDoubtful)
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +195,15 @@ func (s *Store) lastVoiceChange() time.Time {
 	return time.Unix(t, 0)
 }
 
+// withGeneration: rebuilding all voice samples (samples.go) changes the voice
+// data completely even if the seconds stay about the same.
+func (s *Store) withGeneration(stamp string) string {
+	if g := s.Setting("voice_generation", ""); g != "" {
+		return strings.Replace(stamp, "t=", "t=g"+g+"/", 1)
+	}
+	return stamp
+}
+
 func (s *Store) identStamp(ep Episode) (string, error) {
 	sec, err := s.voiceSeconds()
 	if err != nil {
@@ -202,7 +211,7 @@ func (s *Store) identStamp(ep Episode) (string, error) {
 	}
 	roster, _ := s.Roster(ep.FeedID)
 	limited, in := s.EpisodePeople(ep.ID)
-	return identStampFor(sec, roster, limited, in, identifyThreshold(s)), nil
+	return s.withGeneration(identStampFor(sec, roster, limited, in, identifyThreshold(s))), nil
 }
 
 // ----------------------------------------------------------------- what is stale
@@ -253,7 +262,7 @@ func (s *Store) staleIdent(skip map[int64]time.Time) ([]staleEpisode, error) {
 			rosters[r.feed] = ro
 		}
 		limited, in := s.EpisodePeople(r.ep)
-		if stampChanged(r.stamp, identStampFor(sec, ro, limited, in, th)) {
+		if stampChanged(r.stamp, s.withGeneration(identStampFor(sec, ro, limited, in, th))) {
 			out = append(out, staleEpisode{r.ep, r.ver, r.title})
 		}
 	}
@@ -301,6 +310,9 @@ func reidentifyPass(ctx context.Context, s *Server, failed map[int64]time.Time) 
 	skip := s.idents.skip() // helpers are at these, or failed
 	for v, t := range failed {
 		skip[v] = t
+	}
+	for _, t := range s.st.redoWaiting(nil) {
+		skip[t.VersionID] = time.Now()
 	}
 	todo, err := s.st.staleIdent(skip)
 	if err != nil || len(todo) == 0 {

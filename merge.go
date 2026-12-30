@@ -78,6 +78,28 @@ func overlapRegions(turns []Turn) []interval {
 	return out
 }
 
+// speechOverlaps: where several people talk, from turns that overlap and from
+// what the engine reported separately. Sorted, without duplicates.
+func speechOverlaps(turns []Turn, extra []turnSpan) []interval {
+	all := overlapRegions(turns)
+	for _, x := range extra {
+		all = append(all, interval{x.StartMs, x.EndMs})
+	}
+	if len(extra) == 0 || len(all) < 2 {
+		return all
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].a < all[j].a })
+	out := all[:1]
+	for _, r := range all[1:] {
+		if l := &out[len(out)-1]; r.a <= l.b {
+			l.b = max64(l.b, r.b)
+		} else {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func overlapWith(regions []interval, a, b int64) int64 {
 	var sum int64
 	for _, r := range regions {
@@ -119,6 +141,23 @@ func labelFor(turns []Turn, overlaps []interval, a, b int64) int {
 	return best
 }
 
+// turnName: the automatic name of the turn that [a,b] mostly lies in.
+func turnName(turns []Turn, a, b int64, name func(a, b int64, auto bool) (int, bool, bool)) (int, bool) {
+	var best Turn
+	var most int64
+	i := sort.Search(len(turns), func(i int) bool { return turns[i].StartMs >= b })
+	for k := i - 1; k >= 0 && k >= i-8; k-- { // sorted by start; the one we want is close
+		if n := min64(b, turns[k].EndMs) - max64(a, turns[k].StartMs); n > most {
+			best, most = turns[k], n
+		}
+	}
+	if most <= 0 {
+		return 0, false
+	}
+	l, ok, _ := name(best.StartMs, best.EndMs, true)
+	return l, ok
+}
+
 // buildUtterances turns raw results into readable speaker-attributed lines.
 // Whisper segments don't respect speaker changes, so we label each token by
 // time and split a segment when the speaker changes inside it. Manual
@@ -141,15 +180,14 @@ func buildUtterances(segs []Segment, toks []Token, turns []Turn, corr []Correcti
 		}
 		return l
 	}
-	forcedLabel := func(a, b int64) (int, bool) {
+	forcedLabel := func(a, b int64, auto bool) (label int, ok, byHand bool) {
 		mid := (a + b) / 2
-		label, ok := 0, false
 		for _, r := range ranges {
-			if mid >= r.StartMs && mid < r.EndMs {
-				label, ok = mapLabel(r.Label), true // later ones win; merges apply too
+			if mid >= r.StartMs && mid < r.EndMs && (r.Auto || !auto) {
+				label, ok, byHand = mapLabel(r.Label), true, !r.Auto // later ones win; merges apply too
 			}
 		}
-		return label, ok
+		return label, ok, byHand
 	}
 
 	tokBySeg := map[int][]Token{}
@@ -171,6 +209,17 @@ func buildUtterances(segs []Segment, toks []Token, turns []Turn, corr []Correcti
 		out = append(out, u)
 	}
 
+	// first decide the speaker of every word, then smooth that over the whole
+	// episode, then make lines of it
+	type segWords struct {
+		words     []Word
+		labels    []int
+		forced    []bool
+		fixed     []bool // not from smoothing
+		anyForced bool
+	}
+	var parts []segWords
+	var line smoother
 	for _, seg := range segs {
 		ts := tokBySeg[seg.Idx]
 		if len(ts) == 0 {
@@ -179,10 +228,12 @@ func buildUtterances(segs []Segment, toks []Token, turns []Turn, corr []Correcti
 				continue
 			}
 			l := mapLabel(labelFor(turns, overlaps, seg.StartMs, seg.EndMs))
-			if f, ok := forcedLabel(seg.StartMs, seg.EndMs); ok {
+			if f, ok, _ := forcedLabel(seg.StartMs, seg.EndMs, false); ok {
 				l = f
 			}
-			emit(l, []Word{{Text: text, StartMs: seg.StartMs, EndMs: seg.EndMs, P: 1}})
+			// a whole segment without word times: leave it as it is
+			parts = append(parts, segWords{words: []Word{{Text: text, StartMs: seg.StartMs, EndMs: seg.EndMs, P: 1}}, labels: []int{l}, forced: []bool{true}, fixed: []bool{true}, anyForced: true})
+			line.add(text, seg.StartMs, seg.EndMs, l, true)
 			continue
 		}
 		// speakers are decided per WORD (punctuation belongs to its word), timed
@@ -198,14 +249,45 @@ func buildUtterances(segs []Segment, toks []Token, turns []Turn, corr []Correcti
 			labels[i] = mapLabel(labelFor(turns, overlaps, sp.a, sp.b))
 		}
 		anyForced := false
+		// auto: the speakers without what was corrected by hand. Only that is
+		// smoothed, so correcting a passage never moves the words next to it.
+		auto := append([]int(nil), labels...)
+		gap := make([]bool, len(words))
+		fixed := make([]bool, len(words))
 		for i, sp := range spans {
-			if f, ok := forcedLabel(sp.a, sp.b); ok {
-				labels[i], forced[i], anyForced = f, true, true
+			if f, ok, hand := forcedLabel(sp.a, sp.b, false); ok {
+				labels[i], forced[i], fixed[i], anyForced = f, true, hand, true
 			}
+			if f, ok, _ := forcedLabel(sp.a, sp.b, true); ok {
+				auto[i] = f
+			} else if l, ok := turnName(turns, sp.a, sp.b, forcedLabel); ok {
+				// at the edge of a turn: the word belongs to it, so it gets its name
+				auto[i] = l
+				if !forced[i] {
+					labels[i], forced[i], anyForced = l, true, true
+				}
+			}
+			gap[i] = auto[i] == labelUnknown
 		}
 		// fill words in small gaps between turns AFTER the corrections, so
 		// they take the corrected neighbour (e.g. the person), not the raw voice
 		fillUnknownExcept(labels, forced)
+		fillUnknown(auto)
+		for i, w := range words {
+			line.add(w.Text, spans[i].a, spans[i].b, auto[i], false)
+			fixed[i] = fixed[i] || gap[i] // gaps follow the corrected neighbour
+		}
+		parts = append(parts, segWords{words, labels, forced, fixed, anyForced})
+	}
+	smooth := line.labels()
+	for _, p := range parts {
+		words, labels, forced, anyForced := p.words, smooth[:len(p.words)], p.forced, p.anyForced
+		smooth = smooth[len(p.words):]
+		for i := range labels {
+			if p.fixed[i] {
+				labels[i] = p.labels[i]
+			}
+		}
 
 		// dominant label covers (almost) the whole segment -> one line
 		if !anyForced {

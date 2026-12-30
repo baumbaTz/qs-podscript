@@ -1,6 +1,9 @@
 package main
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // Carrying a checked transcript over to a new version of the same audio.
 //
@@ -103,6 +106,20 @@ func carryCorrections(st *Store, from, to Version) (int, error) {
 		return 0, err
 	}
 	plan := planCarry(segs, toks, oldTurns, corr)
+	otherEngine := engineOf(from.DiarizeInfo) != engineOf(to.DiarizeInfo)
+	if otherEngine {
+		// Another engine was chosen to get better speakers. Copying what the old
+		// version showed would pin all its mistakes on top of the new result, so
+		// only what a person assigned or confirmed goes over.
+		hand := handPassages(st, from)
+		plan = append(confirmedParts(st, from.ID, plan, hand), hand...)
+		for _, c := range manualCorrections(corr) {
+			if c.Kind == "text" || c.Kind == "mark" {
+				c.Origin = ""
+				plan = append(plan, c)
+			}
+		}
+	}
 	// passages someone confirmed in "Look Who's Talking" stay confirmed
 	if nc, err := carryChecks(st, from, to, buildUtterances(segs, toks, oldTurns, corr)); err != nil {
 		logf("   warning: could not carry checked passages over: %v", err)
@@ -116,6 +133,9 @@ func carryCorrections(st *Store, from, to Version) (int, error) {
 			return n, err
 		}
 		n++
+	}
+	if otherEngine {
+		return n, nil // the voices get their names by comparing them
 	}
 	// voices of the new version that (almost) entirely lie in one person's
 	// carried passages become that person as a whole, so words at turn edges
@@ -132,6 +152,98 @@ func carryCorrections(st *Store, from, to Version) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// engineOf: the voice model in a version's detection info ("titanet-large, step
+// 1.0s, ..." -> "titanet-large").
+func engineOf(info string) string {
+	e, _, _ := strings.Cut(info, ",")
+	return strings.TrimSpace(e)
+}
+
+// handPassages: the passages people assigned themselves, oldest first (later
+// ones count). A version made from another one only has copies of what that one
+// showed, so the originals are looked up in the earlier versions of the same
+// audio. Named whole voices are not included: the voices of the older engines
+// often contain several people.
+func handPassages(st *Store, v Version) []Correction {
+	vs, err := st.Versions(v.EpisodeID)
+	if err != nil {
+		return nil
+	}
+	var out []Correction
+	type key struct {
+		a, b  int64
+		label int
+	}
+	at := map[key]int{}
+	for _, o := range vs { // by id
+		if o.ID > v.ID || o.ID != v.ID && (o.AudioFile == "" || o.AudioFile != v.AudioFile) {
+			continue
+		}
+		corr, err := st.Corrections(o.ID)
+		if err != nil {
+			continue
+		}
+		var renamed []Correction // "this person is really that one"
+		for _, c := range corr {
+			if c.Kind == "merge" && !c.Auto && c.From >= personLabelBase {
+				renamed = append(renamed, c)
+			}
+		}
+		to := mergeMap(renamed)
+		for _, c := range corr {
+			if c.Kind != "range" || c.Auto || c.Origin == originCarried || c.EndMs <= c.StartMs {
+				continue
+			}
+			if l, ok := to[c.Label]; ok {
+				c.Label = l
+			}
+			if !carryable(c.Label) {
+				continue
+			}
+			k := key{c.StartMs, c.EndMs, c.Label}
+			if i, ok := at[k]; ok { // the same one again, copied to a later version
+				out[i].Kind = ""
+			}
+			at[k] = len(out)
+			out = append(out, c)
+		}
+	}
+	kept := out[:0]
+	for _, c := range out {
+		if c.Kind != "" {
+			kept = append(kept, c)
+		}
+	}
+	return kept
+}
+
+// confirmedParts: the parts of the displayed passages that lie in stretches
+// somebody confirmed in "Look Who's Talking" and that aren't in hand already.
+func confirmedParts(st *Store, versionID int64, plan, hand []Correction) []Correction {
+	var out []Correction
+	for _, iv := range st.checkedIntervals(versionID, nil) {
+		for _, c := range plan {
+			if c.Kind != "range" {
+				continue
+			}
+			if a, b := max64(iv.a, c.StartMs), min64(iv.b, c.EndMs); b-a >= 300 && !coveredBy(hand, a, b, c.Label) {
+				c.StartMs, c.EndMs, c.Origin = a, b, ""
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+func coveredBy(hand []Correction, a, b int64, label int) bool {
+	for _, h := range hand {
+		if h.Label == label && min64(b, h.EndMs)-max64(a, h.StartMs) >= (b-a)*9/10 {
+			return true
+		}
+	}
+	return false
 }
 
 // voicesCoveredBy: merge corrections for voices whose speaking time is at

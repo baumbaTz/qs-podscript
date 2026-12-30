@@ -32,10 +32,11 @@ type Server struct {
 	st         *Store
 	worker     *Worker
 	pages      map[string]*template.Template
-	serverMode bool      // qs-podscript server: logins, rights, public read-only pages
-	localURL   string    // local mode: own address, e.g. http://127.0.0.1:8321/
-	proxyPort  int       // local mode: first port tried for the server pages
-	idents     identJobs // server mode: older episodes helpers are looking at (identjobs.go)
+	serverMode bool         // qs-podscript server: logins, rights, public read-only pages
+	localURL   string       // local mode: own address, e.g. http://127.0.0.1:8321/
+	proxyPort  int          // local mode: first port tried for the server pages
+	rebuild    rebuildState // samples.go
+	idents     identJobs    // server mode: older episodes helpers are looking at (identjobs.go)
 }
 
 func cmdServe(ctx context.Context, args []string) error {
@@ -119,6 +120,7 @@ func cmdServer(ctx context.Context, args []string) error {
 	}
 	go runSearchIndexer(ctx, st)
 	go runArtwork(ctx, st)
+	redoSkip = s.idents.skip
 	go runReidentify(ctx, s) // older episodes: renew the speaker names (reident.go)
 	go runFeedCheck(ctx, st) // new episodes (feedcheck.go)
 	return s.serve(ctx, ln)
@@ -427,6 +429,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /feeds/{id}", s.guard(accessPublic, s.handleFeed))
 	mux.HandleFunc("POST /feeds/{id}/settings", s.guard(accessAdmin, s.handleFeedSettings))
 	mux.HandleFunc("POST /feeds/{id}/api-hidden", s.guard(accessAdmin, s.handleFeedAPIHidden))
+	mux.HandleFunc("POST /feeds/{id}/redo-speakers", s.guard(accessAdmin, s.handleFeedRedo))
 	mux.HandleFunc("POST /feeds/{id}/refresh", s.guard(accessAdmin, s.handleFeedRefresh))
 	mux.HandleFunc("POST /feeds/{id}/delete", s.guard(accessAdmin, s.handleFeedDelete))
 	mux.HandleFunc("POST /feeds/{id}/first", s.guard(accessAdmin, s.handleFeedFirst))
@@ -450,6 +453,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /versions/{vid}/identify", s.guard(accessEdit, s.handleIdentify))
 	mux.HandleFunc("GET /people", s.guard(accessUser, s.handlePeople))
 	mux.HandleFunc("POST /people", s.guard(accessAdmin, s.handlePersonAdd))
+	mux.HandleFunc("POST /people/rebuild-samples", s.guard(accessAdmin, s.handleSamplesRebuild))
 	mux.HandleFunc("GET /people/{id}", s.guard(accessUser, s.handlePerson))
 	mux.HandleFunc("POST /people/{id}/rename", s.guard(accessAdmin, s.handlePersonRename))
 	mux.HandleFunc("POST /people/{id}/delete", s.guard(accessAdmin, s.handlePersonDelete))
@@ -659,7 +663,7 @@ type diarizeModelRow struct {
 	SizeMB                int
 }
 
-var diarizeModelSizeMB = map[string]int{"resnet34": 25, "resnet152": 76, "resnet221": 91, "resnet293": 109,
+var diarizeModelSizeMB = map[string]int{nemotronKey: 382, "resnet34": 25, "resnet152": 76, "resnet221": 91, "resnet293": 109,
 	"titanet": 38, "titanet-large": 97, "eres2net": 25, "campplus": 28, "campplus-3d": 28}
 
 func diarizeModelRows(st *Store) []diarizeModelRow {
@@ -667,6 +671,8 @@ func diarizeModelRows(st *Store) []diarizeModelRow {
 	for _, d := range diarizeModelList {
 		sp := "same"
 		switch {
+		case d.Speed == 0:
+			sp = ""
 		case d.Speed >= 1.5:
 			sp = fmt.Sprintf("%.1f× longer", d.Speed)
 		case d.Speed > 1.05:
@@ -728,7 +734,7 @@ func (s *Server) handleSpeakerSettings(w http.ResponseWriter, r *http.Request) {
 		resetGPUCheck()
 	}
 	logf("Speaker detection settings: %s, runs on %s", diarizeOptsFrom(s.st, 0), providerText(providerNow()))
-	msg := "Speaker detection settings saved. They apply to episodes transcribed from now on."
+	msg := "Speaker detection settings saved. They apply to episodes transcribed from now on. For finished ones: the podcast's settings → Speakers."
 	if !fileExists(diarizeModelPath(model)) {
 		msg += " The voice model is downloaded automatically before the next episode."
 	}
@@ -887,7 +893,7 @@ func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		"Roster": roster, "People": people, "RosterGroups": rosterGroups(people, roster),
 		"Sources": srcs, "SourceNames": srcNames, "Quiz": s.st.feedQuizProgress(f.ID), "First": s.st.feedIsFirst(f.ID),
 		"Spelling":  func() []SpellingRule { r, _ := s.st.SpellingRules(id); return r }(),
-		"NameRules": nameRules(people),
+		"NameRules": nameRules(people), "Redo": s.redoSummary(id),
 	})
 }
 
@@ -1939,7 +1945,7 @@ func (s *Server) handleIdentify(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePeople(w http.ResponseWriter, r *http.Request) {
 	ps, _ := s.st.People()
-	s.render(w, r, "people", "People", "people", map[string]any{"People": ps})
+	s.render(w, r, "people", "People", "people", map[string]any{"People": ps, "Rebuild": s.rebuild.info()})
 }
 
 func (s *Server) handlePersonAdd(w http.ResponseWriter, r *http.Request) {

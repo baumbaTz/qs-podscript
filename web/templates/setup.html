@@ -161,7 +161,7 @@
   {{end}}
   <fieldset>
     <legend>Voice model</legend>
-    <small>Each model measures “how different” two voices are on its own scale, so each has its own separation threshold (lower finds more separate voices). Time is on the CPU, compared with ResNet34 – on the graphics card all of them are much faster. Compare on the same episode with “Redo speaker detection” (episode page) or <code>qs-podscript speaker-bench &lt;audio file&gt;</code>.</small>
+    <small>Nemotron 3 follows the whole conversation and needs no threshold; the other settings here don't concern it. Each of the older models measures “how different” two voices are on its own scale, so each has its own separation threshold (lower finds more separate voices). Time is on the CPU, compared with ResNet34 – on the graphics card all of them are much faster. Compare on the same episode with “Redo speaker detection” (episode page) or <code>qs-podscript speaker-bench &lt;audio file&gt;</code>.</small>
     <table class="models">
       <thead><tr><th>Model</th><th>Time</th><th>Threshold</th></tr></thead>
       <tbody>
@@ -169,7 +169,7 @@
       <tr>
         <td><label class="radio"><input type="radio" name="model" value="{{.Key}}" {{if eq .Key $d.Model}}checked{{end}}> {{.Label}}</label> <small class="sub">({{.SizeMB}} MB{{if not .Downloaded}}, downloaded when first used{{end}})</small></td>
         <td class="num">{{.SpeedText}}</td>
-        <td><input name="threshold_{{.Key}}" value="{{printf "%g" .Threshold}}" size="4" inputmode="decimal" aria-label="Threshold for {{.Label}}" title="Default {{printf "%g" .Default}}"></td>
+        <td>{{if .Default}}<input name="threshold_{{.Key}}" value="{{printf "%g" .Threshold}}" size="4" inputmode="decimal" aria-label="Threshold for {{.Label}}" title="Default {{printf "%g" .Default}}">{{else}}<span class="sub">none needed</span>{{end}}</td>
       </tr>
       {{end}}
       </tbody>

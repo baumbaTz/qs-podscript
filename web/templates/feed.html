@@ -46,6 +46,7 @@
     <span class="sp-title" id="sp-title">Podcast settings</span>
     {{if $.IsAdmin}}<a href="#general">General</a>
     <a href="#feeds">Feeds{{if gt (len .Data.Sources) 1}} ({{len .Data.Sources}}){{end}}</a>{{end}}
+    {{if $.IsAdmin}}<a href="#speakers">Speakers</a>{{end}}
     {{if $.CanEdit $f.ID}}<a href="#people" {{if not .Data.Roster}}class="dflt"{{end}}>People</a>
     <a href="#spelling">Spelling fixes{{with .Data.Spelling}} ({{len .}}){{end}}</a>{{end}}
     <a class="sp-close" href="#podcast-settings">Close</a>
@@ -77,6 +78,24 @@
   </details>
 </section>
 
+<section class="sp-pane" id="speakers">
+  <h3>New speaker detection for the whole podcast</h3>
+  {{with .Data.Redo}}
+  <p class="sub narrow">Detects again who speaks when in all finished episodes, from the saved audio, with the voice model chosen in Setup: <b>{{.Engine}}</b>. The transcripts stay as they are. Passages assigned or confirmed by hand are carried over; when the voice model changes, names given to a whole voice are not. {{if .HelpersOnly}}Helpers' computers do it{{else}}It is done{{end}} after <i>Start transcribing</i>, when no new episode is waiting; every episode can be read all the time.</p>
+  <p class="sub">{{if eq .Left 0}}All episodes have their speakers from this model.{{else}}{{.Left}} of {{.Total}} episodes still have speakers from other settings.{{end}}{{if .NoAudio}} {{.NoAudio}} have no saved audio and can only be transcribed again.{{end}}</p>
+  <form method="post" action="/feeds/{{$f.ID}}/redo-speakers" class="form">
+    {{if .Mode}}
+    <p class="sub">Switched on{{if eq .Mode 2}}, previous versions are kept{{end}}.</p>
+    <input type="hidden" name="action" value="stop">
+    <button type="submit">Stop</button>
+    {{else}}
+    <label class="radio"><input type="checkbox" name="keep" value="1" checked> Keep the previous versions to compare<small>Without this, the previous version is removed unless somebody corrected it by hand. Keeping everything roughly doubles the space the transcripts take.</small></label>
+    <input type="hidden" name="action" value="start">
+    <button type="submit">Redo the speakers of this podcast</button>
+    {{end}}
+  </form>
+  {{end}}
+</section>
 <section class="sp-pane" id="feeds">
   <h3 class="sr">Feeds</h3>
   <p class="sub narrow">A podcast can have several feeds – for example the current feed plus archive feeds with older episodes. All episodes end up in one list and are transcribed oldest first. An episode that is in two feeds is kept only once.</p>

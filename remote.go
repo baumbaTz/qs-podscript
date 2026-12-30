@@ -96,6 +96,7 @@ type JobResult struct {
 	Segments       []Segment          `json:"segments"`
 	Tokens         []Token            `json:"tokens"`
 	Turns          []Turn             `json:"turns"`
+	Overlaps       []turnSpan         `json:"overlaps,omitempty"`
 	Embeddings     []ClusterEmbedding `json:"embeddings"`
 	Vectors        []turnVector       `json:"vectors,omitempty"`
 }
@@ -224,7 +225,7 @@ func (s *Store) ClaimLease(userID int64, device, workerVersion string, want clai
 		WHERE status IN ('new','queued') AND lease_fails>=?`, leaseMaxFails)
 
 	kinds := `job_kind=''`
-	if versionAtLeast(workerVersion, minDiarizeWorker) {
+	if versionAtLeast(workerVersion, minDiarizeVersion(diarizeOptsFrom(s, 0).Model)) {
 		kinds = `job_kind IN ('','diarize')`
 	}
 	for try := 0; try < 5; try++ {
@@ -370,7 +371,7 @@ func storeJobResult(ctx context.Context, st *Store, ep Episode, res *JobResult, 
 	if err := st.SaveTranscription(v.ID, res.Segments, res.Tokens); err != nil {
 		return fail(err)
 	}
-	if err := st.SaveDiarization(v.ID, res.Turns, res.Embeddings); err != nil {
+	if err := st.SaveDiarization(v.ID, res.Turns, res.Overlaps, res.Embeddings); err != nil {
 		return fail(err)
 	}
 	v.AudioSeconds, v.NumClusters, v.DiarizeInfo = res.AudioSeconds, res.NumClusters, res.DiarizeInfo
@@ -398,9 +399,7 @@ func storeJobResult(ctx context.Context, st *Store, ep Episode, res *JobResult, 
 			logf("   carried over %d corrections from version %d", n, prev.ID)
 		}
 	}
-	if v.AudioFile != "" && fileExists(embeddingModelPath()) {
-		runIdentify(ctx, st, &v, nil)
-	}
+	identifyResultOf(ctx, st, &v, res.Vectors)
 	v.Status = "done"
 	if err := st.FinishVersion(v); err != nil {
 		return v, err
@@ -436,7 +435,7 @@ func storeDiarizeResult(ctx context.Context, st *Store, ep Episode, srcID int64,
 	if err := st.CopyTranscription(src.ID, v.ID); err != nil {
 		return fail(err)
 	}
-	if err := st.SaveDiarization(v.ID, res.Turns, res.Embeddings); err != nil {
+	if err := st.SaveDiarization(v.ID, res.Turns, res.Overlaps, res.Embeddings); err != nil {
 		return fail(err)
 	}
 	v.AudioSeconds, v.NumClusters, v.DiarizeInfo = src.AudioSeconds, res.NumClusters, res.DiarizeInfo
@@ -445,9 +444,7 @@ func storeDiarizeResult(ctx context.Context, st *Store, ep Episode, srcID int64,
 	if n, e := carryCorrections(st, src, v); e == nil && n > 0 {
 		logf("   carried over %d corrections from version %d", n, src.ID)
 	}
-	if fileExists(embeddingModelPath()) {
-		runIdentify(ctx, st, &v, nil)
-	}
+	identifyResultOf(ctx, st, &v, res.Vectors)
 	v.Status = "done"
 	if err := st.FinishVersion(v); err != nil {
 		return v, err
@@ -575,7 +572,17 @@ func (s *Server) handleAPIClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if job == nil && in.EpisodeID == 0 && in.FeedID == 0 {
-		// no new episode is waiting: older ones may need another look
+		// no new episode is waiting: podcasts that get new speaker detection, then
+		// older episodes that may need another look at the names
+		rjob, err := s.claimRedo(u, s.st.tokenName(bearerToken(r)), r.Header.Get(apiVersionHdr))
+		if err != nil {
+			apiError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if rjob != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"job": rjob})
+			return
+		}
 		ijob, note, err := s.claimIdentify(r.Context(), u, s.st.tokenName(bearerToken(r)), r.Header.Get(apiVersionHdr))
 		if err != nil {
 			apiError(w, http.StatusInternalServerError, err.Error())
@@ -647,7 +654,11 @@ func (s *Server) handleAPIResult(w http.ResponseWriter, r *http.Request) {
 	}
 	lease := r.PathValue("lease")
 	if l, ok := s.idents.get(lease, u.ID); ok {
-		s.handleIdentResult(w, r, u, lease, l)
+		if l.Kind == jobDiarize {
+			s.handleRedoResult(w, r, u, lease, l)
+		} else {
+			s.handleIdentResult(w, r, u, lease, l)
+		}
 		return
 	}
 	ep, err := s.st.leaseEpisode(lease, u.ID)

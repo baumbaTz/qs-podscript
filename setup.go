@@ -62,6 +62,7 @@ type diarizeModelInfo struct {
 }
 
 var diarizeModelList = []diarizeModelInfo{
+	{nemotronKey, nemotronFile, "Nemotron 3 (NVIDIA) – new, recommended: keeps voices apart much better; up to 8 speakers", 0, 0},
 	{"resnet34", "wespeaker_en_voxceleb_resnet34_LM.onnx", "ResNet34 (WeSpeaker) – the tried default", 0.5, 1},
 	{"resnet152", "wespeaker_en_voxceleb_resnet152_LM.onnx", "ResNet152 (WeSpeaker) – bigger", 0.3, 2.9},
 	{"resnet221", "wespeaker_en_voxceleb_resnet221_LM.onnx", "ResNet221 (WeSpeaker) – bigger still", 0.3, 4.0},
@@ -95,7 +96,7 @@ func diarizeModelByKey(key string) diarizeModelInfo {
 			return d
 		}
 	}
-	return diarizeModelList[0]
+	return diarizeModelByKey(defaultDiarizeModel)
 }
 
 // thresholdSetting: resnet34 keeps the old setting name (existing installs).
@@ -180,11 +181,28 @@ func ensureSpeakerModels(ctx context.Context, st *Store) error {
 	key := diarizeOptsFrom(st, 0).Model
 	if p := diarizeModelPath(key); !fileExists(p) {
 		logf("Downloading speaker detection model %s", key)
-		if err := downloadFile(ctx, speakerModelsURL+filepath.Base(p), p, "speaker model "+key); err != nil {
+		if err := downloadSpeakerModel(ctx, key); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// downloadSpeakerModel fetches a speaker detection model.
+func downloadSpeakerModel(ctx context.Context, key string) error {
+	p := diarizeModelPath(key)
+	if key != nemotronKey {
+		return downloadFile(ctx, speakerModelsURL+filepath.Base(p), p, "speaker model "+key)
+	}
+	tmp := p + ".new"
+	defer os.Remove(tmp)
+	if err := downloadFile(ctx, nemotronURL, tmp, "speaker model Nemotron 3"); err != nil {
+		return err
+	}
+	if sum, err := fileSHA256(tmp); err != nil || sum != nemotronSHA256 {
+		return fmt.Errorf("the downloaded Nemotron model is damaged - try again")
+	}
+	return os.Rename(tmp, p)
 }
 
 func modelNames() string {

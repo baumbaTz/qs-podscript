@@ -1,5 +1,39 @@
 # DONE
 
+## 2026-12-30 – v0.45.0 – Nemotron 3 speaker detection, clean voice samples, whole podcasts redone
+- New voice model Nemotron 3 (NVIDIA, up to 8 speakers), Setup → Speaker detection. It has
+  to be chosen; the old models stay. Downloaded when first used (382 MB, checksum checked).
+  sherpa-onnx can't run it in a release yet, so nemotron.go does: the network runs in the
+  ONNX Runtime that ships with sherpa-onnx anyway (ort_bridge.c), the rest is a Go port of
+  NVIDIA's code. Checked against the reference: 7,500 steps, no decision different.
+  Uses the graphics card like the other models (falls back to the CPU) - not yet run on one.
+- Its turns have one speaker at a time (the clearest); where several talk is stored separately
+  (table overlaps) and used to keep those stretches out of voiceprints.
+- Smoothing (smooth.go), for all models and also for old versions: a change of speaker in the
+  middle of a sentence needs more words behind it than one at its end. Words corrected by
+  hand and their neighbours are not moved.
+- Words at the edge of a turn get the turn's name instead of the bare voice number.
+- Voice samples: an assigned passage now only gives its longest stretch in which nobody else
+  talks. People → Rebuild all voice samples makes all of them again that way, drops samples
+  from naming whole voices, and marks samples that don't sound like the person's others (not
+  used). Nothing is replaced if it stops half way or for people with under 10 s.
+- Podcast settings → Speakers: new speaker detection for all episodes of a podcast, by the
+  helpers after new episodes and before looking at names (redo.go). Episodes stay readable.
+  Previous versions are kept or, if nobody corrected them, removed.
+- Corrections carried to a version of ANOTHER engine: only passages a person assigned (looked up
+  in the earlier versions too) or confirmed in Look Who's Talking, plus texts and ad/clip marks.
+  Before, everything the old version displayed was pinned as soon as one correction existed,
+  which would have put the old engine's mistakes over the new result. Named whole voices are
+  not carried, because the old engines mixed people in them. Same engine: as before.
+- Helpers send the voiceprints of the turns along, so the server doesn't compute them any more
+  after a transcription or speaker detection.
+- Measured on Film Sack 774 (4 hosts; before = TitaNet large as published):
+  labels 65 -> 8, words with a host's name 59 % -> 98 %, changes of speaker 1,073 -> 788, in
+  mid-sentence 854 -> 542, lines of 3 words or fewer 262 -> 75. Where both have a
+  name they agree on 87 % of the words. Samples for this test: 8 passages per host.
+  Two adverts at the start were given to hosts.
+- Speed on 2 ARM cores without a graphics card: 14x real time.
+
 ## 2026-12-29 – v0.44.0 – helpers' computers renew the speaker names of older episodes
 - The server no longer does this by itself. Setup → Older episodes has two switches: the
   helpers' computers do it (on), this server does it too (off). The old switch from 0.43.0

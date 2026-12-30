@@ -75,7 +75,7 @@ func TestTurnMatching(t *testing.T) {
 		{Model: "resnet34", Step: 0.25, Threshold: 0.5},
 		{Model: "resnet34", Step: 0.25, Threshold: 0.3},
 	} {
-		turns, _, _ := diarize(s, cfg)
+		turns, _, _, _ := diarize(s, cfg)
 		// A) cluster approach: each cluster -> its majority true speaker (best case naming)
 		cl := map[int]map[int]int64{}
 		for _, tu := range turns {

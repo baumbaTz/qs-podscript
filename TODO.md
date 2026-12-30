@@ -3,6 +3,15 @@
 Cleaned up 2026-09-27: only what Batz decided to keep. Order = planned order.
 Updated 2026-10-04 (v0.35.0) - see HANDOFF.md for the overall state.
 
+## After v0.45.0
+- [ ] Batz: choose Nemotron 3 in the server's Setup, update the helpers, redo a small podcast
+      (Technical Tea), listen in.
+- [ ] Batz: does it run on the graphics card? The helper's log says "on graphics card".
+- [ ] Then rebuild the voice samples (People), then the bigger podcasts.
+- [ ] Copy the Nemotron model file into a GitHub release of our own, so the download doesn't
+      depend on somebody else's page (the licence allows it).
+- [ ] When sherpa-onnx has Nemotron in a release with Go support: use that instead of our own.
+
 ## After v0.44.0
 - [ ] Batz: update server and helpers, press "Start transcribing" on a helper with nothing
       new waiting: it should go through older episodes ("new look at the speaker names").

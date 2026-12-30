@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const version = "0.44.0"
+const version = "0.45.0"
 
 const usageText = `QS-PodScript ` + version + ` - podcast transcription with speaker detection
 
@@ -45,7 +45,7 @@ Setup:
                                           about 1.5 GB download, needs NVIDIA driver 580+)
   gpu-check                               test it: voiceprint on processor vs graphics card
   config [key] [value]                    show or change settings:
-                                            diarize_model (resnet34 | resnet152 | resnet221 | resnet293 |
+                                            diarize_model (nemotron | resnet34 | resnet152 | resnet221 | resnet293 |
                                               titanet | titanet-large | eres2net | campplus | campplus-3d)
                                             diarize_step (0.1 | 0.25 | 0.5 = 1 / 2.5 / 5 s steps)
                                             diarize_threshold (of the current model; lower = more voices)

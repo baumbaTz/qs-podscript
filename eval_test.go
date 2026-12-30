@@ -33,7 +33,7 @@ func TestEvalMerge(t *testing.T) {
 		{Model: "resnet34", Step: 0.25, Threshold: 0.3},
 		{Model: "resnet34", Step: 0.1, Threshold: 0.5},
 	} {
-		turns, embs, _ := diarize(s, cfg)
+		turns, _, embs, _ := diarize(s, cfg)
 		// true speaker per cluster = majority overlap
 		ov := map[int]map[int]int64{}
 		talk := map[int]int64{}

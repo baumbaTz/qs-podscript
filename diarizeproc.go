@@ -22,30 +22,31 @@ type diarizeRequest struct {
 }
 
 type diarizeResponse struct {
-	Turns []Turn             `json:"turns"`
-	Embs  []ClusterEmbedding `json:"embs"`
-	Error string             `json:"error,omitempty"`
+	Turns    []Turn             `json:"turns"`
+	Overlaps []turnSpan         `json:"overlaps,omitempty"`
+	Embs     []ClusterEmbedding `json:"embs"`
+	Error    string             `json:"error,omitempty"`
 }
 
 // forcedProvider: set in the child - the parent already decided CPU or GPU.
 var forcedProvider string
 
 // diarizeWav: speaker detection of a 16 kHz WAV file, stoppable via ctx.
-func diarizeWav(ctx context.Context, wav string, o DiarizeOpts) ([]Turn, []ClusterEmbedding, error) {
+func diarizeWav(ctx context.Context, wav string, o DiarizeOpts) ([]Turn, []turnSpan, []ClusterEmbedding, error) {
 	prov := providerNow()
-	turns, embs, err := runDiarizeChild(ctx, wav, o, prov)
+	turns, overlaps, embs, err := runDiarizeChild(ctx, wav, o, prov)
 	if err != nil && ctx.Err() == nil && prov != "cpu" {
 		logf("   speaker detection failed on the graphics card (%v) - doing it on the CPU", err)
 		markGPUBroken(err.Error())
 		return runDiarizeChild(ctx, wav, o, "cpu")
 	}
-	return turns, embs, err
+	return turns, overlaps, embs, err
 }
 
-func runDiarizeChild(ctx context.Context, wav string, o DiarizeOpts, provider string) ([]Turn, []ClusterEmbedding, error) {
+func runDiarizeChild(ctx context.Context, wav string, o DiarizeOpts, provider string) ([]Turn, []turnSpan, []ClusterEmbedding, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	req, _ := json.Marshal(diarizeRequest{Opts: o, Provider: provider})
 	out := wav + ".speakers.json"
@@ -55,23 +56,23 @@ func runDiarizeChild(ctx context.Context, wav string, o DiarizeOpts, provider st
 	cmd.Stdout, cmd.Stderr = io.Discard, &stderr
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+		return nil, nil, nil, ctx.Err()
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("speaker detection stopped unexpectedly (%v): %s", err, errorLines(stderr.String()))
+		return nil, nil, nil, fmt.Errorf("speaker detection stopped unexpectedly (%v): %s", err, errorLines(stderr.String()))
 	}
 	b, err := os.ReadFile(out)
 	if err != nil {
-		return nil, nil, fmt.Errorf("speaker detection gave no result: %v", err)
+		return nil, nil, nil, fmt.Errorf("speaker detection gave no result: %v", err)
 	}
 	var res diarizeResponse
 	if err := json.Unmarshal(b, &res); err != nil {
-		return nil, nil, fmt.Errorf("speaker detection result unreadable: %v", err)
+		return nil, nil, nil, fmt.Errorf("speaker detection result unreadable: %v", err)
 	}
 	if res.Error != "" {
-		return nil, nil, fmt.Errorf("%s", res.Error)
+		return nil, nil, nil, fmt.Errorf("%s", res.Error)
 	}
-	return res.Turns, res.Embs, nil
+	return res.Turns, res.Overlaps, res.Embs, nil
 }
 
 // cmdDiarizeFile (child): qs-podscript diarize-file <wav> <out.json> <request-json>
@@ -90,7 +91,7 @@ func cmdDiarizeFile(args []string) error {
 	var res diarizeResponse
 	samples, err := readWav16k(args[0])
 	if err == nil {
-		res.Turns, res.Embs, err = diarize(samples, req.Opts)
+		res.Turns, res.Overlaps, res.Embs, err = diarize(samples, req.Opts)
 	}
 	if err != nil {
 		res.Error = err.Error()

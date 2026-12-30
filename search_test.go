@@ -36,7 +36,7 @@ func searchTestStore(t *testing.T) (*Store, int64, int64, int64) {
 	if err := st.SaveTranscription(vid, segs, toks); err != nil {
 		t.Fatal(err)
 	}
-	st.SaveDiarization(vid, []Turn{{0, ms, 0}}, nil)
+	st.SaveDiarization(vid, []Turn{{0, ms, 0}}, nil, nil)
 	st.FinishVersion(Version{ID: vid, EpisodeID: ep.ID, Status: "done", AudioSeconds: float64(ms) / 1000})
 	st.FinishEpisode(ep.ID, vid)
 	st.AddCorrection(vid, Correction{Kind: "mark", StartMs: segs[1].StartMs, EndMs: segs[1].EndMs, Text: markAd})

@@ -117,6 +117,17 @@ func addSampleFromRange(ctx context.Context, st *Store, v Version, personID, cor
 	if corr, _ := st.Corrections(v.ID); markedShare(markedIntervals(corr, markClip), startMs, endMs) >= 0.5 {
 		return nil // movie clip: actors must not train anyone's voiceprint
 	}
+	// only a stretch where nobody else talks: overlapping speech would teach the
+	// person's voiceprint somebody else's voice
+	_, _, turns, err := st.LoadResults(v.ID)
+	if err != nil {
+		return err
+	}
+	extra, _ := st.Overlaps(v.ID)
+	startMs, endMs = longestClean(startMs, endMs, speechOverlaps(turns, extra))
+	if endMs-startMs < sampleMinMs {
+		return nil
+	}
 	if endMs-startMs > sampleMaxMs {
 		endMs = startMs + sampleMaxMs
 	}
@@ -180,6 +191,9 @@ func personRefs(st *Store, feedID, episodeID int64) ([]personRef, error) {
 	roster, _ := st.Roster(feedID)
 	sum := map[int64][]float64{}
 	for _, s := range samples {
+		if s.Source == sampleDoubtful {
+			continue
+		}
 		n := normalize(s.Vec)
 		if sum[s.PersonID] == nil {
 			sum[s.PersonID] = make([]float64, len(n))
@@ -236,9 +250,9 @@ func handNamedVoices(corr []Correction) map[int]bool {
 // turnsToCompare: which turns are compared with the known voices. Not: voices
 // named by hand, very short turns, crosstalk, and movie clips (actors are not
 // the hosts).
-func turnsToCompare(turns []Turn, corr []Correction) []bool {
+func turnsToCompare(turns []Turn, corr []Correction, extra []turnSpan) []bool {
 	manual := handNamedVoices(corr)
-	overlaps := overlapRegions(turns)
+	overlaps := speechOverlaps(turns, extra)
 	clips := markedIntervals(corr, markClip)
 	need := make([]bool, len(turns))
 	for i, t := range turns {
@@ -300,6 +314,7 @@ func identifyWith(ctx context.Context, st *Store, v Version, open func([]Turn) (
 		return res, err
 	}
 	corr, _ := st.Corrections(v.ID)
+	extra, _ := st.Overlaps(v.ID)
 	voiceprint, done, err := open(turns)
 	if err != nil {
 		return res, err
@@ -308,9 +323,8 @@ func identifyWith(ctx context.Context, st *Store, v Version, open func([]Turn) (
 
 	th := identifyThreshold(st)
 	manual := handNamedVoices(corr)
-	overlaps := overlapRegions(turns)
 	clips := markedIntervals(corr, markClip)
-	need := turnsToCompare(turns, corr)
+	need := turnsToCompare(turns, corr, extra)
 	assigned := make([]int64, len(turns)) // person id per turn, 0 = none
 	for i, t := range turns {
 		if ctx.Err() != nil {
@@ -371,8 +385,11 @@ func identifyWith(ctx context.Context, st *Store, v Version, open func([]Turn) (
 			majority[c] = bestP
 		}
 	}
+	// overlapping turns: nobody knows who it is. Not so for engines that report
+	// overlaps separately - their turn is the clearest speaker's.
+	undecided := overlapRegions(turns)
 	for i, t := range turns {
-		if assigned[i] == 0 && !manual[t.Cluster] && overlapWith(overlaps, t.StartMs, t.EndMs)*2 <= t.EndMs-t.StartMs &&
+		if assigned[i] == 0 && !manual[t.Cluster] && overlapWith(undecided, t.StartMs, t.EndMs)*2 <= t.EndMs-t.StartMs &&
 			markedShare(clips, t.StartMs, t.EndMs) < 0.5 {
 			assigned[i] = majority[t.Cluster]
 		}

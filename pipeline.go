@@ -149,7 +149,7 @@ func processEpisode(ctx context.Context, st *Store, ep Episode, keepWork bool) (
 	}
 
 	// 6. store speakers, carry corrections over, recognize people
-	if err = st.SaveDiarization(v.ID, turns, embs); err != nil {
+	if err = st.SaveDiarization(v.ID, turns, an.Overlaps, embs); err != nil {
 		return err
 	}
 	runVoiceMerge(st, &v)
@@ -251,6 +251,7 @@ func runQueue(hard, soft context.Context, st *Store, o queueOpts) error {
 		}
 	}
 	done, failedInRow := 0, 0
+	redoFailed := map[int64]time.Time{}
 	asksOK := o.FeedID == 0 && o.Limit == 0 || o.AsksOnly
 	for {
 		if hard.Err() != nil || soft.Err() != nil {
@@ -297,6 +298,27 @@ func runQueue(hard, soft context.Context, st *Store, o queueOpts) error {
 			var err error
 			if ep, ok, err = st.NextEpisode(o.FeedID, o.RetryErrors); err != nil {
 				return err
+			}
+		}
+		if !ok && !o.RemoteOnly && o.Limit == 0 {
+			// podcasts that get new speaker detection (redo.go)
+			did, err := redoNext(hard, st, o.FeedID, redoFailed)
+			if hard.Err() != nil {
+				logf("Stopped.")
+				return nil
+			}
+			if err != nil {
+				updateStatus(func(s *Status) { s.LastError = err.Error() })
+				failedInRow++
+				if failedInRow >= 3 {
+					return fmt.Errorf("3 episodes failed in a row - stopping (see %s)", P.Log)
+				}
+				continue
+			}
+			if did {
+				failedInRow = 0
+				done++
+				continue
 			}
 		}
 		if !ok {
@@ -485,14 +507,14 @@ func rediarizeVersion(ctx context.Context, st *Store, src Version) (err error) {
 	}
 	v.AudioSeconds = float64(len(samples)) / sampleRate
 	v.DiarizeInfo = dopts.String()
-	turns, embs, err := diarizeWav(ctx, wav, dopts)
+	turns, overlaps, embs, err := diarizeWav(ctx, wav, dopts)
 	if err != nil {
 		return err
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err = st.SaveDiarization(v.ID, turns, embs); err != nil {
+	if err = st.SaveDiarization(v.ID, turns, overlaps, embs); err != nil {
 		return err
 	}
 	clusters := map[int]bool{}
@@ -575,6 +597,7 @@ func wavSeconds(path string) float64 {
 type analysis struct {
 	Samples      []float32
 	Turns        []Turn
+	Overlaps     []turnSpan
 	Embs         []ClusterEmbedding
 	Segs         []Segment
 	Toks         []Token
@@ -600,7 +623,7 @@ func analyzeAudio(ctx context.Context, st *Store, feed Feed, dopts DiarizeOpts, 
 	an.Samples = samples
 	an.AudioSeconds = float64(len(samples)) / sampleRate
 	logf("   speaker detection: %s", dopts)
-	turns, embs, err := diarizeWav(ctx, wav, dopts)
+	turns, overlaps, embs, err := diarizeWav(ctx, wav, dopts)
 	if err != nil {
 		return nil, err
 	}
@@ -611,7 +634,7 @@ func analyzeAudio(ctx context.Context, st *Store, feed Feed, dopts DiarizeOpts, 
 	for _, t := range turns {
 		clusters[t.Cluster] = true
 	}
-	an.Turns, an.Embs, an.NumClusters = turns, embs, len(clusters)
+	an.Turns, an.Overlaps, an.Embs, an.NumClusters = turns, overlaps, embs, len(clusters)
 	logf("   speakers: %d voices, %d turns in %s", len(clusters), len(turns), time.Since(t0).Round(time.Second))
 	an.Timing = append(an.Timing, "diarize "+time.Since(t0).Round(time.Second).String())
 

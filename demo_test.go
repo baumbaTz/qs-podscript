@@ -110,7 +110,7 @@ func TestMakeDemo(t *testing.T) {
 		if err := st.SaveTranscription(vid, segs, toks); err != nil {
 			t.Fatal(err)
 		}
-		st.SaveDiarization(vid, turns, nil)
+		st.SaveDiarization(vid, turns, nil, nil)
 		audio := fmt.Sprintf("ep%d_v%d.ogg", ep.ID, vid)
 		out := filepath.Join(P.Audio, audio)
 		if b, err := exec.Command("ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",

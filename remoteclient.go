@@ -383,7 +383,7 @@ func jobDiarizeOpts(ctx context.Context, st *Store, job *Job) (DiarizeOpts, erro
 	}
 	if p := diarizeModelPath(dopts.Model); !fileExists(p) {
 		logf("   downloading speaker detection model %s (the server uses it)", dopts.Model)
-		if err := downloadFile(ctx, speakerModelsURL+filepath.Base(p), p, "speaker model "+dopts.Model); err != nil {
+		if err := downloadSpeakerModel(ctx, dopts.Model); err != nil {
 			return dopts, err
 		}
 	}
@@ -421,7 +421,7 @@ func diarizeJob(ctx context.Context, st *Store, c remoteConf, job *Job, work str
 	t0 = time.Now()
 	setStage("Detecting speakers", -1)
 	logf("   speaker detection: %s, on %s", dopts, providerText(providerNow()))
-	turns, embs, err := diarizeWav(ctx, wav, dopts)
+	turns, overlaps, embs, err := diarizeWav(ctx, wav, dopts)
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +437,7 @@ func diarizeJob(ctx context.Context, st *Store, c remoteConf, job *Job, work str
 	return &JobResult{
 		Kind: jobDiarize, AppVersion: version, AudioSeconds: float64(len(samples)) / sampleRate,
 		NumClusters: len(clusters), DiarizeInfo: dopts.String(), Timing: strings.Join(timing, ", "),
-		Turns: turns, Embeddings: embs,
+		Turns: turns, Overlaps: overlaps, Embeddings: embs, Vectors: turnVectors(ctx, samples, turns, overlaps),
 	}, nil
 }
 
@@ -467,6 +467,7 @@ func transcribeJob(ctx context.Context, st *Store, job *Job, work, label string)
 		return nil, "", err
 	}
 	timing = append(timing, an.Timing...)
+	vecs := turnVectors(ctx, an.Samples, an.Turns, an.Overlaps)
 	setStage("Saving audio copy", -1)
 	ogg := filepath.Join(work, "audio.ogg")
 	if err := runFFmpeg(ctx, "-i", wav, "-c:a", "libopus", "-b:a", "24k", "-ac", "1", ogg); err != nil {
@@ -475,7 +476,8 @@ func transcribeJob(ctx context.Context, st *Store, job *Job, work, label string)
 	return &JobResult{
 		AppVersion: version, WhisperModel: modelName, WhisperBackend: an.Device, Language: job.Language,
 		AudioSeconds: an.AudioSeconds, NumClusters: an.NumClusters, DiarizeInfo: dopts.String(),
-		Timing: strings.Join(timing, ", "), Segments: an.Segs, Tokens: an.Toks, Turns: an.Turns, Embeddings: an.Embs,
+		Timing: strings.Join(timing, ", "), Segments: an.Segs, Tokens: an.Toks, Turns: an.Turns, Overlaps: an.Overlaps, Embeddings: an.Embs,
+		Vectors: vecs,
 	}, ogg, nil
 }
 

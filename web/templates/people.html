@@ -19,6 +19,22 @@
 <p class="empty">Nobody yet. Add people here, on a podcast's page, or directly while correcting a transcript.</p>
 {{end}}
 
+{{if .IsAdmin}}
+<section id="rebuild">
+  <h2 class="section-title">Rebuild all voice samples</h2>
+  <p class="sub narrow">Makes everybody's voice samples again from the passages assigned by hand, using only stretches in which nobody else talks. Samples from naming a whole voice are dropped, as those can contain several people. Samples that don't sound like the person's others are marked and not used. No transcript and no assignment is changed. People with too few clean passages keep the samples they have. Afterwards the names of all finished episodes are looked at again.</p>
+  {{with .Data.Rebuild}}
+  {{if .Running}}<p class="sub">Running: {{.Done}} of {{.Total}} episodes. <a href="/people#rebuild">Reload</a></p>
+  {{else}}
+  {{if .At}}<p class="sub">Last time ({{datetime .At}}): {{if .Error}}stopped, nothing was changed – {{.Error}}{{else}}{{.Result}}{{end}}.</p>{{end}}
+  <form method="post" action="/people/rebuild-samples" class="form">
+    <label class="radio"><input type="checkbox" name="confirm" value="1" required> Yes, replace the voice samples of everybody</label>
+    <button type="submit">Rebuild voice samples</button>
+  </form>
+  {{end}}{{end}}
+</section>
+{{end}}
+
 {{if .IsAdmin}}<form method="post" action="/people" class="form inline-form">
   <label>Add a person <input name="name" required placeholder="Name"></label>
   <button type="submit">Add</button>
