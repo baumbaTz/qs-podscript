@@ -33,6 +33,8 @@
   name they agree on 87 % of the words. Samples for this test: 8 passages per host.
   Two adverts at the start were given to hosts.
 - Speed on 2 ARM cores without a graphics card: 14x real time.
+- Fixed before the release: the Windows build with MinGW (GitHub's compiler) failed, because
+  its headers lack an annotation used by the ONNX Runtime header.
 
 ## 2026-12-29 – v0.44.0 – helpers' computers renew the speaker names of older episodes
 - The server no longer does this by itself. Setup → Older episodes has two switches: the
